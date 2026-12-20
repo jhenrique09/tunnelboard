@@ -16,14 +16,17 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import ipaddress
 import socket
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Any, Callable
 
 from tunnelboard_tunnel_contract import (
+    COMMAND_ROUTES,
     CONTAINER_SOCKS_PORT,
     CONTRACT_VERSION,
+    MAX_INFRASTRUCTURE_NETWORKS,
     Challenge,
     ChallengeResponse,
     ContractError,
@@ -36,6 +39,7 @@ from tunnelboard_tunnel_contract import (
 
 from .control import ControlServer
 from .firewall import Firewall, FirewallError, FirewallPolicy
+from .offered_routes import OfferedRouteMonitor
 from .plugin import PluginContext, TunnelPlugin, VendorState
 from .redact import redact_line
 from .socks import ProxyError, Socks5Proxy
@@ -103,6 +107,7 @@ class DriverAgent:
         proxy_port: int = CONTAINER_SOCKS_PORT,
         clock=asyncio.get_running_loop,
         log_sink: Callable[[str], None] | None = None,
+        offered_routes: OfferedRouteMonitor | None = None,
     ) -> None:
         self.config = config
         self._sink = log_sink or _print_line
@@ -131,6 +136,10 @@ class DriverAgent:
         self._fatal: str | None = None
         self._transport_endpoints: tuple[Endpoint, ...] = tuple(config.endpoints)
         self._gateway_certificate_sha256: str | None = None
+        self.offered_routes = offered_routes or OfferedRouteMonitor(
+            clock=lambda: self._clock().time()
+        )
+        self._infrastructure_hook_failed = False
 
     # ------------------------------------------------------------------ logging
 
@@ -162,6 +171,7 @@ class DriverAgent:
             message_arguments=self._message_arguments,
             challenge=self._pending_challenge(),
             gateway_certificate_sha256=self._gateway_certificate_sha256,
+            offered_routes=self.offered_routes.summary(),
             contract_version=CONTRACT_VERSION,
         )
 
@@ -290,6 +300,7 @@ class DriverAgent:
         deadline = self._clock().time() + STARTUP_TIMEOUT
         while not self._stopping.is_set():
             await self._cycle()
+            self._refresh_offered_routes()
             if self._state is TunnelState.FAILED:
                 return
             if (
@@ -430,6 +441,43 @@ class DriverAgent:
             message_arguments=vendor.message_arguments,
         )
 
+    def _refresh_offered_routes(self) -> None:
+        """Read the tunnel's routes once per cycle. Network values are never logged."""
+        running = self._state not in {
+            TunnelState.STOPPED,
+            TunnelState.STOPPING,
+            TunnelState.FAILED,
+        }
+        healthy = (
+            self._state is TunnelState.CONNECTED
+            and self.firewall.installed
+            and self.proxy.listening
+        )
+        self.offered_routes.update(
+            interface=self._tunnel_interface,
+            healthy=healthy,
+            running=running,
+            infrastructure=self._infrastructure_networks() if healthy else (),
+        )
+
+    def _infrastructure_networks(
+        self,
+    ) -> tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...]:
+        """The plugin's exact-match infrastructure, bounded and type-checked."""
+        try:
+            declared = tuple(self.plugin.infrastructure_networks())
+        except Exception:  # noqa: BLE001 - a broken hook only loses diagnostics
+            if not self._infrastructure_hook_failed:
+                self._infrastructure_hook_failed = True
+                self._log("the driver could not name its infrastructure networks")
+            return ()
+        self._infrastructure_hook_failed = False
+        return tuple(
+            network
+            for network in declared
+            if isinstance(network, (ipaddress.IPv4Network, ipaddress.IPv6Network))
+        )[:MAX_INFRASTRUCTURE_NETWORKS]
+
     async def _sync_transport_endpoints(
         self, dynamic: tuple[Endpoint, ...]
     ) -> None:
@@ -569,6 +617,8 @@ class DriverAgent:
                 "healthy": observation.healthy,
                 "observation": observation.to_dict(),
             }
+        if command == COMMAND_ROUTES:
+            return {"ok": True, "routes": self.offered_routes.document.to_dict()}
         if command == "auth-submit":
             return await self._submit_auth(request)
         if command == "auth-cancel":
@@ -600,6 +650,7 @@ class DriverAgent:
             await self.firewall.teardown()
         with contextlib.suppress(Exception):
             await self.control.stop()
+        self.offered_routes.mark_unavailable()
         if self._state is not TunnelState.FAILED:
             self._enter(TunnelState.STOPPED, message_code="driver.state.stopped")
 

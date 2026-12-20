@@ -23,6 +23,7 @@ from tunnelboard_tunnel_contract import (
     COMMAND_AUTH_SUBMIT,
     COMMAND_CAPABILITIES,
     COMMAND_HEALTH,
+    COMMAND_ROUTES,
     COMMAND_SERVE,
     COMMAND_STATUS,
     COMMAND_STOP,
@@ -30,6 +31,7 @@ from tunnelboard_tunnel_contract import (
     CONTROL_SOCKET,
     ContractError,
     DriverConfig,
+    OfferedRoutesDocument,
 )
 
 from .agent import DriverAgent
@@ -66,6 +68,11 @@ def build_parser() -> argparse.ArgumentParser:
     status.add_argument("--json", action="store_true", default=True)
 
     commands.add_parser(COMMAND_HEALTH, help="container health check")
+
+    routes = commands.add_parser(
+        COMMAND_ROUTES, help="print the networks offered through the tunnel"
+    )
+    routes.add_argument("--json", action="store_true", default=True)
 
     submit = commands.add_parser(
         COMMAND_AUTH_SUBMIT,
@@ -149,6 +156,23 @@ def command_status(socket_path: str) -> int:
     return EXIT_OK
 
 
+def command_routes(socket_path: str) -> int:
+    """Print the bounded routes-1 document. No arguments, no stdin.
+
+    The document is validated again before it leaves the container, so a host
+    never receives a list the contract would refuse.
+    """
+    response = request({"command": COMMAND_ROUTES}, path=socket_path)
+    if not response.get("ok"):
+        return _fail(str(response.get("code", "control.routes.unavailable")))
+    try:
+        document = OfferedRoutesDocument.from_dict(response.get("routes"))
+    except ContractError:
+        return _fail("control.routes.invalid")
+    print(json.dumps(document.to_dict(), ensure_ascii=False))
+    return EXIT_OK
+
+
 def command_health(socket_path: str) -> int:
     try:
         response = request({"command": "health"}, path=socket_path)
@@ -205,6 +229,8 @@ def main(arguments: list[str] | None = None) -> int:
             return command_status(options.socket)
         if options.command == COMMAND_HEALTH:
             return command_health(options.socket)
+        if options.command == COMMAND_ROUTES:
+            return command_routes(options.socket)
         if options.command == COMMAND_AUTH_SUBMIT:
             return command_auth_submit(options.socket, options.challenge)
         if options.command == COMMAND_AUTH_CANCEL:

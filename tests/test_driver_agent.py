@@ -13,6 +13,8 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import errno
+import io
+import ipaddress
 import json
 import os
 import socket
@@ -40,7 +42,15 @@ from tunnelboard_tunnel_agent.callback import (  # noqa: E402
     SUCCESS_CALLBACK_RESPONSE,
     callback_body,
 )
-from tunnelboard_tunnel_agent.cli import read_response_fields  # noqa: E402
+from tunnelboard_tunnel_agent.cli import (  # noqa: E402
+    command_routes,
+    main as cli_main,
+    read_response_fields,
+)
+from tunnelboard_tunnel_agent.offered_routes import (  # noqa: E402
+    InterfaceAddresses,
+    OfferedRouteMonitor,
+)
 from tunnelboard_tunnel_agent.control import ControlServer, request  # noqa: E402
 from tunnelboard_tunnel_agent.firewall import (  # noqa: E402
     Firewall,
@@ -1186,6 +1196,160 @@ class DriverAgentTest(unittest.IsolatedAsyncioTestCase):
 
         with patch("tunnelboard_tunnel_agent.agent.OPERATOR_FAILURE_GRACE", 0.01):
             self.assertEqual(await agent.run(), 0)
+
+
+class OfferedRoutesAgentTest(unittest.IsolatedAsyncioTestCase):
+    """The agent serves the offer summary in every observation and the list on request."""
+
+    def build(self) -> DriverAgent:
+        self.now = 0.0
+        self.routes = tuple(
+            ipaddress.ip_network(value)
+            for value in ("10.20.0.0/16", "10.20.5.0/24", "100.96.128.0/24")
+        )
+        self.logs: list[str] = []
+        self.monitor = OfferedRouteMonitor(
+            clock=lambda: self.now,
+            read_routes=lambda interface: self.routes if interface == "tun0" else (),
+            read_addresses=lambda _interface: InterfaceAddresses(),
+        )
+        agent = DriverAgent(
+            driver_config(),
+            FakePlugin,
+            firewall=RecordingFirewall(),
+            proxy=FakeProxy(),  # type: ignore[arg-type]
+            control=FakeControl(),  # type: ignore[arg-type]
+            log_sink=self.logs.append,
+            offered_routes=self.monitor,
+        )
+        self.plugin: FakePlugin = agent.plugin  # type: ignore[assignment]
+        return agent
+
+    async def connect(self, agent: DriverAgent) -> None:
+        await agent._startup()
+        self.plugin.next_state = VendorState(TunnelState.CONNECTED, "tun0")
+        await agent._cycle()
+        agent._refresh_offered_routes()
+
+    async def test_an_old_observation_shape_gains_only_the_summary(self):
+        agent = self.build()
+        observation = agent.observation().to_dict()
+        self.assertEqual(
+            observation["offered_routes"],
+            {
+                "state": "unavailable",
+                "count": 0,
+                "full_tunnel": False,
+                "truncated": False,
+                "sha256": None,
+            },
+        )
+
+    async def test_the_offer_settles_then_is_served_by_the_routes_command(self):
+        agent = self.build()
+        await self.connect(agent)
+        self.assertEqual(agent.observation().offered_routes.state.value, "settling")
+        answer = await agent._handle_control({"command": "routes"})
+        self.assertEqual(answer["routes"]["state"], "settling")
+        self.assertEqual(answer["routes"]["networks"], [])
+
+        self.now = 10.0
+        await agent._cycle()
+        agent._refresh_offered_routes()
+        summary = agent.observation().offered_routes
+        self.assertEqual(summary.state.value, "ready")
+        self.assertEqual(summary.count, 2)
+        answer = await agent._handle_control({"command": "routes"})
+        self.assertTrue(answer["ok"])
+        self.assertEqual(
+            answer["routes"]["networks"], ["10.20.0.0/16", "100.96.128.0/24"]
+        )
+        self.assertEqual(answer["routes"]["covered"], ["10.20.5.0/24"])
+        self.assertEqual(answer["routes"]["sha256"], summary.sha256)
+        # Topology never reaches the log.
+        self.assertFalse([line for line in self.logs if "10.20" in line])
+
+    async def test_the_plugin_hook_classifies_only_exact_matches(self):
+        agent = self.build()
+        self.plugin.infrastructure_networks = lambda: (  # type: ignore[method-assign]
+            ipaddress.ip_network("100.96.128.0/24"),
+            ipaddress.ip_network("10.20.0.0/17"),
+            "10.20.0.0/16",
+        )
+        await self.connect(agent)
+        self.now = 10.0
+        agent._refresh_offered_routes()
+        routes = (await agent._handle_control({"command": "routes"}))["routes"]
+        self.assertEqual(routes["infrastructure"], ["100.96.128.0/24"])
+        self.assertEqual(routes["networks"], ["10.20.0.0/16"])
+
+    async def test_a_failing_hook_loses_diagnostics_not_the_tunnel(self):
+        agent = self.build()
+
+        def broken():
+            raise RuntimeError("status unavailable")
+
+        self.plugin.infrastructure_networks = broken  # type: ignore[method-assign]
+        await self.connect(agent)
+        self.now = 10.0
+        agent._refresh_offered_routes()
+        self.assertTrue(agent.observation().healthy)
+        self.assertEqual(agent.observation().offered_routes.state.value, "ready")
+        self.assertEqual(
+            sum("infrastructure" in line for line in self.logs), 1
+        )
+
+    async def test_losing_the_tunnel_or_stopping_withdraws_the_offer(self):
+        agent = self.build()
+        await self.connect(agent)
+        self.now = 10.0
+        agent._refresh_offered_routes()
+        self.plugin.next_state = VendorState(TunnelState.CONNECTING)
+        await agent._cycle()
+        agent._refresh_offered_routes()
+        self.assertEqual(agent.observation().offered_routes.state.value, "settling")
+        await agent._shutdown()
+        self.assertEqual(agent.observation().offered_routes.state.value, "unavailable")
+
+
+class RoutesCommandTest(unittest.TestCase):
+    def test_the_command_prints_the_validated_document(self):
+        document = {
+            "contract_version": "1",
+            "state": "unavailable",
+            "sha256": None,
+            "full_tunnel": False,
+            "truncated": False,
+            "count": 0,
+            "networks": [],
+            "covered": [],
+            "pool": [],
+            "infrastructure": [],
+        }
+        output = io.StringIO()
+        with (
+            patch(
+                "tunnelboard_tunnel_agent.cli.request",
+                return_value={"ok": True, "routes": document},
+            ) as sent,
+            patch("sys.stdout", output),
+        ):
+            self.assertEqual(cli_main(["routes", "--json"]), 0)
+        self.assertEqual(sent.call_args.args[0], {"command": "routes"})
+        self.assertEqual(json.loads(output.getvalue()), document)
+
+    def test_an_invalid_document_is_never_printed(self):
+        output = io.StringIO()
+        with (
+            patch(
+                "tunnelboard_tunnel_agent.cli.request",
+                return_value={"ok": True, "routes": {"state": "ready"}},
+            ),
+            patch("sys.stdout", output),
+            patch("sys.stderr", io.StringIO()),
+        ):
+            self.assertEqual(command_routes("/nonexistent"), 1)
+        self.assertEqual(output.getvalue(), "")
 
 
 class FailureLoggingTest(unittest.IsolatedAsyncioTestCase):

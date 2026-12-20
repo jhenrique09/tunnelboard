@@ -159,5 +159,18 @@ class TunnelPlugin:
         """
         return False
 
+    def infrastructure_networks(
+        self,
+    ) -> Sequence[ipaddress.IPv4Network | ipaddress.IPv6Network]:
+        """Tunnel routes that carry this client's own control plane.
+
+        The agent classifies a tunnel route as infrastructure only when it matches
+        one of these exactly; it is reported for diagnostics and never offered. The
+        hook cannot add a network to the offer or hide one it does not match, and a
+        plugin must derive each value from its client's own state, never from a
+        guess about address ranges. The default declares nothing.
+        """
+        return ()
+
     async def stop(self) -> None:
         raise NotImplementedError
