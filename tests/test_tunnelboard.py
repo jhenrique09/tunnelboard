@@ -508,6 +508,11 @@ class TunnelBoardTestCase(unittest.TestCase):
         self.assertLess(domain_index, cidr_index)
         self.assertEqual(rules[-1], {"ip_is_private": True, "action": "route", "outbound": "direct"})
 
+    def test_sing_box_logs_warnings_not_every_destination(self):
+        settings = self.write_config(base_config([valid_client()]))
+        config = vpn.build_sing_box_config(settings, system="Linux")
+        self.assertEqual(config["log"], {"level": "warn", "timestamp": True})
+
     def test_the_clash_api_secret_is_generated_once_private_and_sent_as_a_bearer(self):
         import os
         import stat

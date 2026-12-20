@@ -351,7 +351,10 @@ For HMR with checkout-local data, use the standard development launchers:
 Development operation failures include the operation ID, kind, last execution step and
 a redacted traceback in the launching terminal. The routing-service log dialog
 contains service output; failures in the application before the service accepts a
-configuration appear in the application diagnostics instead.
+configuration appear in the application diagnostics instead. The generated sing-box
+configuration logs at `warn` level, so the log records failures rather than every
+destination the host opens, and the Routing Service keeps each log to 8 MiB plus
+one previous generation.
 
 The connection diagnostics dialog includes a guided TCP check. Enter a domain or
 IP address and a port, or use **Use Oracle port (1521)** for an Oracle listener,
