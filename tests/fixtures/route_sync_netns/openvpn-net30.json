@@ -1,0 +1,55 @@
+{
+  "scenario": "openvpn-net30",
+  "driver": "openvpn",
+  "interface": "tun0",
+  "steps": [
+    {
+      "at": 0,
+      "observation": {
+        "state": "settling",
+        "count": 0,
+        "full_tunnel": false,
+        "truncated": false,
+        "sha256": null
+      },
+      "routes": {
+        "contract_version": "1",
+        "state": "settling",
+        "sha256": null,
+        "full_tunnel": false,
+        "truncated": false,
+        "count": 0,
+        "networks": [],
+        "covered": [],
+        "pool": [],
+        "infrastructure": []
+      }
+    },
+    {
+      "at": 10,
+      "observation": {
+        "state": "ready",
+        "count": 1,
+        "full_tunnel": false,
+        "truncated": false,
+        "sha256": "44bec5c1203d0e04027636b538afdcf0999694763d179928b625032c270ef1e0"
+      },
+      "routes": {
+        "contract_version": "1",
+        "state": "ready",
+        "sha256": "44bec5c1203d0e04027636b538afdcf0999694763d179928b625032c270ef1e0",
+        "full_tunnel": false,
+        "truncated": false,
+        "count": 1,
+        "networks": [
+          "10.20.0.0/16"
+        ],
+        "covered": [],
+        "pool": [
+          "10.8.0.0/24"
+        ],
+        "infrastructure": []
+      }
+    }
+  ]
+}

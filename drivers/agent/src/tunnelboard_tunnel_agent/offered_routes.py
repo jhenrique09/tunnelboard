@@ -68,6 +68,20 @@ FULL_TUNNEL_PAIRS = (
     frozenset({ipaddress.ip_network("0.0.0.0/1"), ipaddress.ip_network("128.0.0.0/1")}),
     frozenset({ipaddress.ip_network("::/1"), ipaddress.ip_network("8000::/1")}),
 )
+# IPv6 global unicast. Tunnel routes that together cover it send every public IPv6
+# destination through the tunnel, whatever their exact shape.
+IPV6_GLOBAL_UNICAST = ipaddress.ip_network("2000::/3")
+# OpenVPN's `redirect-gateway ipv6` does not install the two /1 halves: it installs
+# ::/3, 2000::/4, 3000::/4, and fc00::/7. Once the global range is covered, those are
+# part of the full tunnel and never offered.
+IPV6_REDIRECT_ROUTES = frozenset(
+    ipaddress.ip_network(value)
+    for value in ("::/3", "2000::/4", "3000::/4", "fc00::/7")
+)
+# OpenVPN refuses a server pool wider than a /16. On a point-to-point interface the
+# pool is a pushed route rather than the connected network, and only a route at
+# least this narrow is taken for it, so a wide destination network is never hidden.
+MIN_POINT_TO_POINT_POOL_PREFIX = 16
 
 
 # ---------------------------------------------------------------------- reading
@@ -281,10 +295,30 @@ class OfferClassification:
         return (self.sha256, self.infrastructure)
 
 
-def _pool_candidates(addresses: InterfaceAddresses) -> set[Network]:
+def _pool_candidates(
+    addresses: InterfaceAddresses, routes: Iterable[Network] = ()
+) -> set[Network]:
+    """The tunnel's own address pool: its connected network, or the pushed one.
+
+    A point-to-point interface (OpenVPN `net30`, PPP) has a /32 address and a peer,
+    so its pool is not a connected network. The gateway pushes it as a route
+    instead, for example `10.8.0.0/24` for client-to-client traffic, and the
+    narrowest tunnel route containing the tunnel's own address is that pool.
+    """
     candidates: set[Network] = set()
     if addresses.ipv4 is not None and addresses.ipv4.network.prefixlen < 32:
         candidates.add(addresses.ipv4.network)
+    elif addresses.ipv4 is not None:
+        own = addresses.ipv4.ip
+        containing = [
+            route
+            for route in routes
+            if route.version == 4
+            and MIN_POINT_TO_POINT_POOL_PREFIX <= route.prefixlen < 32
+            and own in route
+        ]
+        if containing:
+            candidates.add(max(containing, key=lambda route: route.prefixlen))
     for address in addresses.ipv6:
         if address.network.prefixlen < 128:
             candidates.add(address.network)
@@ -301,6 +335,30 @@ def _own_host_routes(addresses: InterfaceAddresses) -> set[Network]:
     for address in addresses.ipv6:
         hosts.add(ipaddress.IPv6Network(f"{address.ip}/128"))
     return hosts
+
+
+def _ipv6_full_tunnel_routes(present: set[Network]) -> set[Network]:
+    """The IPv6 routes that make a full tunnel, or nothing when there is none."""
+    ipv6 = [network for network in present if network.version == 6]
+    relevant = [
+        network for network in ipv6 if network.overlaps(IPV6_GLOBAL_UNICAST)  # type: ignore[arg-type]
+    ]
+    covered = any(
+        IPV6_GLOBAL_UNICAST.subnet_of(merged)  # type: ignore[arg-type]
+        for merged in ipaddress.collapse_addresses(relevant)  # type: ignore[type-var]
+    )
+    if not covered:
+        return set()
+    return {
+        network
+        for network in ipv6
+        if IPV6_GLOBAL_UNICAST.subnet_of(network)  # type: ignore[arg-type]
+        or network in IPV6_REDIRECT_ROUTES
+        or (
+            network.subnet_of(IPV6_GLOBAL_UNICAST)  # type: ignore[arg-type]
+            and network.prefixlen <= IPV6_GLOBAL_UNICAST.prefixlen + 1
+        )
+    }
 
 
 def _excluded(network: Network) -> bool:
@@ -324,7 +382,10 @@ def classify_routes(
     for pair in FULL_TUNNEL_PAIRS:
         if pair <= present:
             full_tunnel_routes |= pair
-    pool_candidates = _pool_candidates(addresses)
+    full_tunnel_routes |= _ipv6_full_tunnel_routes(present)
+    pool_candidates = _pool_candidates(
+        addresses, (network for network in present if network not in full_tunnel_routes)
+    )
     host_routes = _own_host_routes(addresses)
 
     offered: list[Network] = []
@@ -334,6 +395,14 @@ def classify_routes(
         if network in full_tunnel_routes:
             continue
         if _excluded(network) or network in host_routes:
+            continue
+        if network.prefixlen == network.max_prefixlen and any(
+            network.subnet_of(pool_network)  # type: ignore[arg-type]
+            for pool_network in pool_candidates
+            if pool_network.version == network.version
+        ):
+            # A host inside the tunnel's own pool, like OpenVPN's server tunnel
+            # address in `net30`, is the gateway's own end, as the peer is.
             continue
         if network in pool_candidates:
             pool.append(network)

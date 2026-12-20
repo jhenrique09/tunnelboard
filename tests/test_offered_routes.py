@@ -262,6 +262,70 @@ class ClassificationTest(unittest.TestCase):
         self.assertTrue(result.full_tunnel)
         self.assertEqual(result.offered, ())
 
+    def test_openvpn_redirect_gateway_ipv6_is_a_full_tunnel(self):
+        # `redirect-gateway ipv6` installs ::/3, 2000::/4, 3000::/4, and fc00::/7,
+        # not the two /1 halves. Together they cover every global IPv6 address.
+        fixture = self.fixture(
+            ipv4=[ipv4_line("tun0", "10.8.0.0/24"), ipv4_line("tun0", "10.20.0.0/16")],
+            ipv6=[
+                ipv6_line("tun0", "::/3"),
+                ipv6_line("tun0", "2000::/4"),
+                ipv6_line("tun0", "3000::/4"),
+                ipv6_line("tun0", "fc00::/7"),
+                ipv6_line("tun0", "2001:db8:20::/48"),
+            ],
+        )
+        result = classify_fixture(
+            fixture, "tun0", InterfaceAddresses(ipv4=ipaddress.IPv4Interface("10.8.0.6/24"))
+        )
+        self.assertTrue(result.full_tunnel)
+        self.assertEqual(result.offered, nets("10.20.0.0/16", "2001:db8:20::/48"))
+
+    def test_routes_covering_the_global_ipv6_range_are_a_full_tunnel(self):
+        result = classify_routes(nets("2000::/3", "10.20.0.0/16"))
+        self.assertTrue(result.full_tunnel)
+        self.assertEqual(result.offered, nets("10.20.0.0/16"))
+        # One half of the global range is a network like any other.
+        partial = classify_routes(nets("2000::/4", "fc00::/7"))
+        self.assertFalse(partial.full_tunnel)
+        self.assertEqual(partial.offered, nets("2000::/4", "fc00::/7"))
+
+    def test_openvpn_net30_drops_the_server_address_and_reports_the_pool(self):
+        # topology net30: a /32 address with a peer. The gateway pushes the server's
+        # tunnel address and, for client-to-client traffic, the whole pool.
+        fixture = self.fixture(
+            ipv4=[
+                *ENDPOINT_ROUTES,
+                ipv4_line("tun0", "10.8.0.5/32"),
+                ipv4_line("tun0", "10.8.0.1/32", gateway="10.8.0.5"),
+                ipv4_line("tun0", "10.8.0.0/24", gateway="10.8.0.5"),
+                ipv4_line("tun0", "10.20.0.0/16", gateway="10.8.0.5"),
+                ipv4_line("tun0", "10.0.0.0/8", gateway="10.8.0.5"),
+            ]
+        )
+        result = classify_fixture(
+            fixture,
+            "tun0",
+            InterfaceAddresses(
+                ipv4=ipaddress.IPv4Interface("10.8.0.6/32"),
+                ipv4_peer=ipaddress.IPv4Address("10.8.0.5"),
+            ),
+        )
+        self.assertEqual(result.pool, nets("10.8.0.0/24"))
+        # A wide destination that happens to contain the pool stays offered.
+        self.assertEqual(result.offered, nets("10.0.0.0/8", "10.20.0.0/16"))
+
+    def test_a_point_to_point_pool_is_never_wider_than_a_slash_16(self):
+        result = classify_routes(
+            nets("10.0.0.0/8", "10.20.0.0/16"),
+            InterfaceAddresses(
+                ipv4=ipaddress.IPv4Interface("10.30.0.6/32"),
+                ipv4_peer=ipaddress.IPv4Address("10.30.0.5"),
+            ),
+        )
+        self.assertEqual(result.pool, ())
+        self.assertEqual(result.offered, nets("10.0.0.0/8", "10.20.0.0/16"))
+
     def test_fortinet_ppp0_split_routes_drop_the_peer_host_route(self):
         fixture = self.fixture(
             ipv4=[

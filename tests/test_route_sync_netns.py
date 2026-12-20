@@ -356,6 +356,59 @@ SPECIFIC = (
         },
     ),
     Scenario(
+        "openvpn-redirect-ipv6",
+        "openvpn",
+        "tun0",
+        PROFILES["openvpn"].setup
+        + ("addr add 2001:db8:8::6/64 dev tun0 nodad",),
+        (
+            Step(
+                0,
+                (
+                    "route add 10.20.0.0/16 via 10.8.0.1 dev tun0",
+                    # `redirect-gateway ipv6`: not the /1 halves, but these four.
+                    "route add ::/3 dev tun0",
+                    "route add 2000::/4 dev tun0",
+                    "route add 3000::/4 dev tun0",
+                    "route add fc00::/7 dev tun0",
+                ),
+            ),
+            Step(10),
+        ),
+        expect={
+            "full_tunnel": True,
+            "final_networks": ["10.20.0.0/16"],
+            "final_pool": ["10.8.0.0/24", "2001:db8:8::/64"],
+            "absent": ["::/3", "2000::/4", "3000::/4", "fc00::/7"],
+        },
+    ),
+    Scenario(
+        "openvpn-net30",
+        "openvpn",
+        "tun0",
+        (
+            "link add tun0 type dummy",
+            "link set tun0 up",
+            "addr add 10.8.0.6 peer 10.8.0.5 dev tun0",
+        ),
+        (
+            Step(
+                0,
+                (
+                    "route add 10.8.0.1/32 via 10.8.0.5 dev tun0",
+                    "route add 10.8.0.0/24 via 10.8.0.5 dev tun0",
+                    "route add 10.20.0.0/16 via 10.8.0.5 dev tun0",
+                ),
+            ),
+            Step(10),
+        ),
+        expect={
+            "final_networks": ["10.20.0.0/16"],
+            "final_pool": ["10.8.0.0/24"],
+            "absent": ["10.8.0.1/32", "10.8.0.5/32", "10.8.0.6/32"],
+        },
+    ),
+    Scenario(
         "openvpn-pool",
         "openvpn",
         "tun0",
