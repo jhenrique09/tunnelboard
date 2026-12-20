@@ -1146,3 +1146,28 @@ class ChecksumFileTestCase(unittest.TestCase):
                 path.read_bytes(),
                 f"{'a' * 64}  one.zip\n{'b' * 64}  two.msi\n".encode(),
             )
+
+
+class NativePackageManifestTestCase(unittest.TestCase):
+    def test_a_package_manifest_names_its_bundle_not_another_jobs_archive(self):
+        from tunnelboard.desktop_packaging import inventory_sha256, native_package_manifest
+
+        entries = [{"path": "TunnelBoard", "size": 3, "sha256": "c" * 64}]
+        manifest = native_package_manifest(
+            version="1.2.3",
+            channel="release",
+            commit="0" * 40,
+            target="linux-x86_64",
+            bundle_inventory=entries,
+            package={"format": "rpm", "signed": True},
+        )
+
+        self.assertNotIn("payload_artifact", manifest)
+        self.assertNotIn("payload_sha256", manifest)
+        self.assertEqual(manifest["payload_inventory_sha256"], inventory_sha256(entries))
+        self.assertEqual(manifest["payload_files"], 1)
+        self.assertEqual(manifest["package"]["format"], "rpm")
+        self.assertNotEqual(
+            inventory_sha256(entries),
+            inventory_sha256([{**entries[0], "size": 4}]),
+        )

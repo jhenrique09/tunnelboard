@@ -679,6 +679,39 @@ def inventory(directory: Path) -> list[dict[str, object]]:
     return result
 
 
+def inventory_sha256(entries: Sequence[Mapping[str, object]]) -> str:
+    """Digest a bundle inventory in a canonical JSON form."""
+    encoded = json.dumps(list(entries), sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+
+
+def native_package_manifest(
+    *,
+    version: str,
+    channel: str,
+    commit: str,
+    target: str,
+    bundle_inventory: Sequence[Mapping[str, object]],
+    package: Mapping[str, object],
+) -> dict[str, object]:
+    """Describe one native package by the bundle it contains.
+
+    Each CI job builds its own bundle, so the portable archive published for a
+    target can come from another job than an RPM. The manifest therefore names
+    the digest of the packaged bundle inventory, not an archive file.
+    """
+    return {
+        "schema_version": 2,
+        "version": version,
+        "channel": channel,
+        "source_commit": commit,
+        "target": target,
+        "payload_inventory_sha256": inventory_sha256(bundle_inventory),
+        "payload_files": len(bundle_inventory),
+        "package": dict(package),
+    }
+
+
 def sbom_document(version: str) -> dict[str, object]:
     components = []
     for name in DESKTOP_COMPONENTS:
@@ -1850,16 +1883,14 @@ def build_desktop_release(
             )
             write_json(
                 package_manifest,
-                {
-                    "schema_version": 1,
-                    "version": version,
-                    "channel": build_info["channel"],
-                    "source_commit": commit,
-                    "target": selected_target.name,
-                    "payload_artifact": artifact_name,
-                    "payload_sha256": verification["sha256"],
-                    "package": result.manifest_entry(),
-                },
+                native_package_manifest(
+                    version=version,
+                    channel=str(build_info["channel"]),
+                    commit=commit,
+                    target=selected_target.name,
+                    bundle_inventory=bundle_inventory,
+                    package=result.manifest_entry(),
+                ),
             )
             native_package_manifests.append(package_manifest)
             package_checksum = staging / (
