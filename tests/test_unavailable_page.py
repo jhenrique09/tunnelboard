@@ -8,7 +8,9 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from tunnelboard.errors import TunnelBoardError
+from tunnelboard.routing_service import RoutingServiceRequestError
 from tunnelboard.unavailable_page import (
+    LEASE_RETRY_SECONDS,
     LEASE_TTL_SECONDS,
     PARK_AFTER_UNHEALTHY_OBSERVATIONS,
     REASONS,
@@ -216,7 +218,7 @@ class PublisherTestCase(unittest.TestCase):
         self.assertFalse(self.publisher.publish(None, self.empty))
 
     def test_a_missing_or_older_service_is_retried_later(self):
-        self.client.error = TunnelBoardError("unsupported_action: the routing service does not support this action")
+        self.client.error = RoutingServiceRequestError("unsupported_action", "the routing service does not support this action")
         self.assertFalse(self.publisher.publish(None, self.parked))
         self.client.error = None
         self.assertFalse(self.publisher.publish(None, self.parked))
@@ -224,6 +226,27 @@ class PublisherTestCase(unittest.TestCase):
         self.assertTrue(self.publisher.publish(None, self.parked))
         self.assertEqual(len(self.client.requests), 2)
 
+
+    def test_a_failed_renewal_of_a_parking_lease_is_retried_before_it_lapses(self):
+        self.assertTrue(self.publisher.publish(None, self.parked))
+        self.clock.value += RENEW_INTERVAL_SECONDS
+        self.client.error = TunnelBoardError("the routing service is not available")
+        self.assertFalse(self.publisher.publish(None, self.parked))
+        self.client.error = None
+        self.clock.value += LEASE_RETRY_SECONDS
+        self.assertTrue(self.publisher.publish(None, self.parked))
+        self.assertGreaterEqual(
+            LEASE_TTL_SECONDS, RENEW_INTERVAL_SECONDS + 2 * LEASE_RETRY_SECONDS
+        )
+
+    def test_the_lease_request_has_a_longer_timeout_than_the_page_client(self):
+        from tunnelboard.routing_service import RoutingServiceClient
+
+        client = RoutingServiceClient(
+            SimpleNamespace(), system="Darwin", timeout=2.0
+        )
+        self.assertGreaterEqual(client._timeout("unavailable-lease"), 10.0)
+        self.assertEqual(client._timeout("unavailable-status"), 2.0)
 
 class RecordingRunner:
     def __init__(self, returncodes=None):

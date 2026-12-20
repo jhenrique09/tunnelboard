@@ -28,6 +28,10 @@ from .errors import TunnelBoardError
 
 LEASE_TTL_SECONDS = 30
 RENEW_INTERVAL_SECONDS = 10.0
+# After a failed request while a lease parks something, try again well before it
+# lapses; the ttl leaves room for the renewal and two such retries.
+LEASE_RETRY_SECONDS = 5.0
+# A service older than this application cannot take a lease at all.
 UNAVAILABLE_RETRY_SECONDS = 30.0
 TRUST_CACHE_SECONDS = 300.0
 SECURITY = "/usr/bin/security"
@@ -260,10 +264,20 @@ class UnavailablePagePublisher:
                 status = self.client_factory(settings).request(
                     "unavailable-lease", lease=document
                 )
-            except TunnelBoardError:
+            except TunnelBoardError as error:
                 # Not installed, not running, or older than this application. The
-                # previous behavior holds until the service can take a lease.
-                self._retry_after = now + UNAVAILABLE_RETRY_SECONDS
+                # previous behavior holds until the service can take a lease. A
+                # transient failure is retried soon while something is parked, so
+                # one lost renewal does not let the lease lapse and flap selectors.
+                outstanding = bool(document["parked"]) or bool(
+                    self._last_document and self._last_document.get("parked")
+                )
+                unsupported = getattr(error, "code", None) == "unsupported_action"
+                self._retry_after = now + (
+                    LEASE_RETRY_SECONDS
+                    if outstanding and not unsupported
+                    else UNAVAILABLE_RETRY_SECONDS
+                )
                 self._last_document = None
                 return False
             self._last_document = document

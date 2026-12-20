@@ -89,6 +89,23 @@ end run
 """.strip()
 
 
+# Actions that legitimately take longer than the client's default timeout. The
+# effective timeout of a request is the larger of the two.
+ACTION_MINIMUM_TIMEOUTS: dict[str, float] = {
+    # The service may switch one selector per parked connection, each bounded
+    # by its own Clash API timeout.
+    "unavailable-lease": 10.0,
+}
+
+
+class RoutingServiceRequestError(TunnelBoardError):
+    """The routing service answered and rejected the request with a code."""
+
+    def __init__(self, code: str | None, message: str) -> None:
+        super().__init__(f"{code}: {message}" if code else message)
+        self.code = code
+
+
 class ServiceSettings(Protocol):
     source: Path
     sing_box_version: str
@@ -366,12 +383,16 @@ class RoutingServiceClient:
         self.paths = paths or DEFAULT_PATHS
         self.endpoint = service_endpoint(system=self.system)
 
-    def _connect(self):
+    def _timeout(self, action: str) -> float:
+        return max(self.timeout, ACTION_MINIMUM_TIMEOUTS.get(action, 0.0))
+
+    def _connect(self, timeout: float | None = None):
+        timeout = self.timeout if timeout is None else timeout
         if self.system == "Windows":
-            return _open_windows_pipe(self.endpoint, self.timeout)
+            return _open_windows_pipe(self.endpoint, timeout)
         connection = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         try:
-            connection.settimeout(self.timeout)
+            connection.settimeout(timeout)
             connection.connect(self.endpoint)
         except Exception:
             connection.close()
@@ -383,7 +404,7 @@ class RoutingServiceClient:
         if not 0 < len(request) <= MAX_MESSAGE_BYTES:
             raise TunnelBoardError("routing-service request is too large")
         try:
-            with self._connect() as connection:
+            with self._connect(self._timeout(action)) as connection:
                 message = struct.pack("!I", len(request)) + request
                 if hasattr(connection, "sendall"):
                     connection.sendall(message)
@@ -412,7 +433,9 @@ class RoutingServiceClient:
             code = error.get("code") if isinstance(error, dict) else None
             message = error.get("message") if isinstance(error, dict) else None
             safe = str(message or "the routing service rejected the request")
-            raise TunnelBoardError(f"{code}: {safe}" if code else safe)
+            raise RoutingServiceRequestError(
+                str(code) if code else None, safe
+            )
         result = response.get("result")
         if not isinstance(result, dict):
             raise TunnelBoardError("the routing service returned an invalid response")
