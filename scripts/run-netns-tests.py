@@ -23,7 +23,6 @@ When no container runtime or no base image is present it reports a skip and exit
 from __future__ import annotations
 
 import argparse
-import subprocess
 import sys
 from pathlib import Path
 
@@ -33,12 +32,16 @@ if str(ROOT) not in sys.path:
 
 from tunnelboard.drivers import base_image_reference  # noqa: E402
 from tunnelboard.errors import TunnelBoardError  # noqa: E402
+from tunnelboard.process import run  # noqa: E402
 from tunnelboard.runtime import resolve_runtime  # noqa: E402
 
 
 MOUNT_POINT = "/repo"
 FIXTURES = Path("tests/fixtures/route_sync_netns")
 TEST_MODULE = "tests.test_route_sync_netns"
+# Every runtime call is bounded, like the application's own (tunnelboard/process.py).
+PROBE_TIMEOUT = 30.0
+RUN_TIMEOUT = 600.0
 SOURCES = (
     "drivers/contract/src",
     "drivers/agent/src",
@@ -128,12 +131,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"SKIP: no usable container runtime ({error})")
         return 0
     image = base_image_reference()
-    probe = subprocess.run(
-        runtime.image_inspect_command(image),
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        check=False,
-    )
+    probe = run(runtime.image_inspect_command(image), timeout=PROBE_TIMEOUT)
     if probe.returncode != 0:
         print(
             f"SKIP: the local {image} image is not present; build the driver images "
@@ -147,7 +145,10 @@ def main(argv: list[str] | None = None) -> int:
     except TunnelBoardError as error:
         print(f"error: {error}", file=sys.stderr)
         return 2
-    return subprocess.run(command, check=False).returncode
+    result = run(command, timeout=RUN_TIMEOUT)
+    sys.stdout.write(result.stdout)
+    sys.stderr.write(result.stderr)
+    return result.returncode
 
 
 if __name__ == "__main__":
