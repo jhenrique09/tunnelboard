@@ -167,6 +167,9 @@ class ContainerObservation:
     # Runtime process state is kept separate from tunnel health. A container may be
     # running while it connects, waits for authentication, or reports degraded.
     container_running: bool = False
+    # The driver's offered-route summary: counts and a fingerprint only. None when
+    # the driver did not answer or its image predates offered routes.
+    offered_routes: dict[str, object] | None = None
 
     @property
     def ours(self) -> bool:
@@ -185,6 +188,14 @@ class ContainerObservation:
             "challenge": self.challenge,
             "container_running": self.container_running,
         }
+
+
+def _offered_routes_summary(driver: object) -> dict[str, object] | None:
+    summary = getattr(driver, "offered_routes", None)
+    if summary is None:
+        return None
+    to_dict = getattr(summary, "to_dict", None)
+    return dict(to_dict()) if callable(to_dict) else (dict(summary) if isinstance(summary, dict) else None)
 
 
 def _split_inspection(document: object) -> tuple[dict, str | None, object]:
@@ -1021,6 +1032,7 @@ class ContainerService:
             killswitch_active=driver.killswitch_active,
             challenge=driver.challenge.to_dict() if driver.challenge else None,
             container_running=observation.container_running,
+            offered_routes=_offered_routes_summary(driver),
         )
 
     def inspect_all(

@@ -134,6 +134,16 @@ class DesktopBridge:
             "update_route": self._update_route,
             "remove_route": self._remove_route,
             "route_apply_status": lambda _payload: application.route_apply_status(),
+            "route_sync_status": self._route_sync_status,
+            "route_sync_review": self._route_sync_review,
+            "route_sync_check": self._route_sync_check,
+            "route_sync_save": self._route_sync_save,
+            "route_sync_mark_reviewed": self._route_sync_mark_reviewed,
+            "route_sync_settings": self._route_sync_settings,
+            "route_sync_restore_ignored": self._route_sync_restore_ignored,
+            "route_origin_set": self._route_origin_set,
+            "route_origin_clear_all": self._route_origin_clear_all,
+            "take_ui_actions": lambda _payload: application.take_ui_actions(),
             "transport_exclusion_report": lambda _payload: application.transport_exclusion_report(),
             "route_change_review": lambda _payload: application.route_change_review(),
             "routing_history": self._routing_history,
@@ -905,6 +915,93 @@ class DesktopBridge:
             self._string(payload.get("client"), "client", 63),
             kind,
             self._string(payload.get("value"), "value", 253),
+        )
+
+    def _client_only(self, payload) -> str:
+        if set(payload) != {"client"}:
+            raise TunnelBoardError("route sync payload is invalid")
+        return self._string(payload.get("client"), "client", 63)
+
+    def _route_sync_status(self, payload):
+        return self.application.route_sync_status(self._client_only(payload))
+
+    def _route_sync_review(self, payload):
+        return self.application.route_sync_review(self._client_only(payload))
+
+    def _route_sync_check(self, payload):
+        return self.application.route_sync_check(self._client_only(payload))
+
+    def _networks(self, value: object, label: str, *, optional: bool = False):
+        if value is None and optional:
+            return None
+        if value is None:
+            return ()
+        if not isinstance(value, list) or len(value) > 1024:
+            raise TunnelBoardError(f"{label} is invalid")
+        return tuple(self._string(item, label, 43) for item in value)
+
+    def _route_sync_save(self, payload):
+        allowed = {"client", "expected_fingerprint", "expected_revision", "add", "remove", "ignore"}
+        if set(payload) - allowed:
+            raise TunnelBoardError("route sync save payload is invalid")
+        return self.application.route_sync_save(
+            self._string(payload.get("client"), "client", 63),
+            expected_fingerprint=self._string(
+                payload.get("expected_fingerprint"), "expected_fingerprint", 64
+            ),
+            expected_revision=self._string(
+                payload.get("expected_revision"), "expected_revision", 128
+            ),
+            add=self._networks(payload.get("add"), "add"),
+            remove=self._networks(payload.get("remove"), "remove"),
+            ignore=self._networks(payload.get("ignore"), "ignore"),
+        )
+
+    def _route_sync_mark_reviewed(self, payload):
+        if set(payload) != {"client", "expected_fingerprint"}:
+            raise TunnelBoardError("route sync payload is invalid")
+        return self.application.route_sync_mark_reviewed(
+            self._string(payload.get("client"), "client", 63),
+            self._string(payload.get("expected_fingerprint"), "expected_fingerprint", 64),
+        )
+
+    def _route_sync_settings(self, payload):
+        if set(payload) != {"client", "mode"}:
+            raise TunnelBoardError("route sync payload is invalid")
+        mode = payload.get("mode")
+        if mode not in {"off", "notify", "sync_automatically"}:
+            raise TunnelBoardError("route update mode is invalid")
+        return self.application.route_sync_settings(
+            self._string(payload.get("client"), "client", 63), mode
+        )
+
+    def _route_sync_restore_ignored(self, payload):
+        if set(payload) - {"client", "networks"}:
+            raise TunnelBoardError("route sync payload is invalid")
+        return self.application.route_sync_restore_ignored(
+            self._string(payload.get("client"), "client", 63),
+            self._networks(payload.get("networks"), "networks", optional=True),
+        )
+
+    def _route_origin_set(self, payload):
+        if set(payload) != {"client", "value", "origin", "expected_revision"}:
+            raise TunnelBoardError("route origin payload is invalid")
+        origin = payload.get("origin")
+        if origin not in {"manual", "vpn"}:
+            raise TunnelBoardError("route origin is invalid")
+        return self.application.route_origin_set(
+            self._string(payload.get("client"), "client", 63),
+            self._string(payload.get("value"), "value", 43),
+            origin,
+            self._string(payload.get("expected_revision"), "expected_revision", 128),
+        )
+
+    def _route_origin_clear_all(self, payload):
+        if set(payload) - {"expected_revision"}:
+            raise TunnelBoardError("route origin payload is invalid")
+        expected = payload.get("expected_revision")
+        return self.application.route_origin_clear_all(
+            self._string(expected, "expected_revision", 128) if expected is not None else None
         )
 
     def _apply_routes(self, payload):

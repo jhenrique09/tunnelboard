@@ -62,7 +62,7 @@ from .errors import TunnelBoardError
 from .favorite_services import FavoriteServiceService, service_copy_value, service_to_dict, service_url
 from .host_tun import host_tun_provider
 from .images import record_store
-from .localization import effective_locale, localize, message
+from .localization import Message, effective_locale, localize, message
 from .monitoring import VpnState, VpnStateStore
 from .operations import OperationExecutor, OperationStore
 from .organization import ConnectionOrganizationService
@@ -86,6 +86,8 @@ from .resource_setup import (
 )
 from .routing_history import RoutingHistoryError, RoutingHistoryStore, UnavailableRoutingHistoryStore
 from .routes import RouteService, client_routes
+from .route_sync import ROUTE_ORIGIN_VPN, RouteSyncStore
+from .route_sync_service import RouteSyncNotification, RouteSyncService
 from .service_probes import ServiceProbeScheduler, ServiceProbeStateStore, default_service_probe_service
 from .routing_service import RoutingServiceClient, routing_service_config_sha256
 from .unavailable_page import UnavailablePagePublisher, UnavailablePageTrust, lease_document
@@ -266,6 +268,20 @@ def _pending_credential_verdict(
     return None
 
 
+def _host_networks():
+    from .core import local_interface_networks
+
+    return local_interface_networks()
+
+
+ROUTE_REVIEW_ACTION_PREFIX = "tunnelboard-action:route-review/"
+
+
+def route_review_action(client: str) -> str:
+    """The in-application action a route-update notification opens."""
+    return f"{ROUTE_REVIEW_ACTION_PREFIX}{client}"
+
+
 class TunnelBoardApplication:
     """Own shared services and expose transport-independent operations."""
 
@@ -371,6 +387,12 @@ class TunnelBoardApplication:
             self.abandoned_operations = 0
             self.executor = operation_executor
         self.states = state_store or VpnStateStore(paths.database)
+        self.route_sync = RouteSyncService(
+            self.repository,
+            RouteSyncStore(paths.database),
+            fetch_routes=self._fetch_offered_routes,
+            host_networks=_host_networks,
+        )
         self.image_builder = (
             functools.partial(image_builder, paths=paths)
             if image_builder is ensure_image
@@ -765,6 +787,7 @@ class TunnelBoardApplication:
         locale = effective_locale(self.preferences.read().locale)
         current = {}
         notifications = []
+        route_sync_notifications = []
         signatures = {}
         configured_names = {client.name for client in settings.clients}
         with self._desired_connections_lock:
@@ -806,9 +829,15 @@ class TunnelBoardApplication:
                 "consecutive_failures",
             ):
                 state_document.pop(internal_field, None)
+            route_sync_notification = self._observe_route_sync(
+                client, settings.clients, state, observations[client.name]
+            )
+            if route_sync_notification is not None:
+                route_sync_notifications.append((client, route_sync_notification))
             signatures[client.name] = {
                 **state_document,
                 **observations[client.name].driver_details(),
+                "route_sync": self._route_sync_summary(client, settings.clients),
             }
             if transition is not None and self.notification_sink is not None:
                 notifications.append((client, transition, observations[client.name]))
@@ -865,7 +894,168 @@ class TunnelBoardApplication:
                 )
             except Exception:
                 continue
+        # Published after the status revision, like transition notifications.
+        for client, decision in route_sync_notifications:
+            self._notify_route_sync(client, decision, locale)
         return current
+
+    # ------------------------------------------------------------ route sync
+
+    def _fetch_offered_routes(self, name: str) -> object:
+        settings = load_settings(self.config_path)
+        client = next((item for item in settings.clients if item.name == name), None)
+        if client is None:
+            raise TunnelBoardError(f"unknown client: {name}")
+        return self.tunnels.routes(settings, client)
+
+    def _observe_route_sync(self, client, clients, state, observation):
+        try:
+            expected = bool(self.states.reconnection_expected(client.name))
+        except Exception:
+            expected = False
+        try:
+            return self.route_sync.observe(
+                client,
+                clients,
+                connection_status=state.status,
+                driver_answered=observation.driver_state is not None and observation.ours,
+                summary=observation.offered_routes,
+                expected_reconnection=expected,
+            )
+        except Exception:
+            return None
+
+    def _route_sync_summary(self, client, clients) -> dict[str, object] | None:
+        try:
+            return self.route_sync.summary(client.name, client, clients)
+        except Exception:
+            return None
+
+    def _notify_route_sync(self, client, decision: RouteSyncNotification, locale) -> None:
+        if self.notification_sink is None:
+            return
+        codes = {
+            "info": ("notification.route_sync.new", {"count": decision.new}),
+            "warning": ("notification.route_sync.withdrawn", {"count": decision.withdrawn}),
+            "first_sync": ("notification.route_sync.first_sync", {"count": decision.new}),
+            "automatic": (
+                "notification.route_sync.automatic",
+                {"added": decision.added, "removed": decision.removed},
+            ),
+        }
+        code, arguments = codes[decision.kind]
+        try:
+            self.notification_sink(
+                localize(
+                    message(
+                        "notification.connection.title",
+                        name=client.name,
+                        driver=client.descriptor.label,
+                    ),
+                    locale,
+                ),
+                localize(message(code, name=client.name, **arguments), locale),
+                route_review_action(client.name),
+            )
+        except Exception:
+            pass
+
+    def request_ui_action(self, kind: str, client: str) -> None:
+        """Queue an in-application navigation, such as a notification's review action."""
+        if kind != "route_review":
+            raise TunnelBoardError("unknown in-application action")
+        with self._status_condition:
+            pending = getattr(self, "_ui_actions", [])
+            pending.append({"kind": kind, "connection": client})
+            self._ui_actions = pending[-8:]
+        self._publish_status_change()
+
+    def take_ui_actions(self) -> dict[str, object]:
+        with self._status_condition:
+            actions = list(getattr(self, "_ui_actions", []))
+            self._ui_actions = []
+        return {"items": actions}
+
+    def route_sync_status(self, client: str) -> dict[str, object]:
+        self.selected_client(client)
+        return self.route_sync.summary(client)
+
+    def route_sync_review(self, client: str) -> dict[str, object]:
+        self.selected_client(client)
+        return self.route_sync.review(client)
+
+    def route_sync_check(self, client: str) -> dict[str, object]:
+        """The explicit "Check now": only for a running, verified container."""
+        settings, selected = self.selected_client(client)
+        status = self.tunnels.status(settings, selected)
+        observation = status.observation
+        if observation is None:
+            raise TunnelBoardError(
+                "the connection is not running or could not be verified",
+                operator_message=Message("error.route_sync_not_running", {}),
+            )
+        summary = getattr(observation, "offered_routes", None)
+        document = summary.to_dict() if summary is not None and hasattr(summary, "to_dict") else None
+        self.route_sync.check(client, document)
+        self._publish_status_change()
+        return self.route_sync.review(client)
+
+    def route_sync_save(
+        self,
+        client: str,
+        *,
+        expected_fingerprint: str,
+        expected_revision: str,
+        add: tuple[str, ...] = (),
+        remove: tuple[str, ...] = (),
+        ignore: tuple[str, ...] = (),
+    ) -> dict[str, object]:
+        self.selected_client(client)
+        result = self.route_sync.save(
+            client,
+            expected_fingerprint=expected_fingerprint,
+            expected_revision=expected_revision,
+            add=add,
+            remove=remove,
+            ignore=ignore,
+        )
+        self._publish_status_change()
+        return {**result, "pending_apply": self.route_apply.status(self.config_path).pending}
+
+    def route_sync_mark_reviewed(self, client: str, expected_fingerprint: str) -> dict[str, object]:
+        self.selected_client(client)
+        result = self.route_sync.mark_reviewed(client, expected_fingerprint=expected_fingerprint)
+        self._publish_status_change()
+        return result
+
+    def route_origin_set(
+        self, client: str, value: str, origin: str, expected_revision: str
+    ) -> dict[str, object]:
+        self.selected_client(client)
+        result = self.route_sync.origin_set(
+            client, value, origin, expected_revision=expected_revision
+        )
+        self._publish_status_change()
+        return result
+
+    def route_origin_clear_all(self, expected_revision: str | None = None) -> dict[str, object]:
+        result = self.route_sync.clear_all(expected_revision=expected_revision)
+        self._publish_status_change()
+        return result
+
+    def route_sync_settings(self, client: str, mode: str) -> dict[str, object]:
+        self.selected_client(client)
+        result = self.route_sync.set_mode(client, mode)
+        self._publish_status_change()
+        return result
+
+    def route_sync_restore_ignored(
+        self, client: str, networks: tuple[str, ...] | None = None
+    ) -> dict[str, object]:
+        self.selected_client(client)
+        result = self.route_sync.restore_ignored(client, networks)
+        self._publish_status_change()
+        return result
 
     def _automatic_password_pending(self, client, observation) -> bool:
         challenge = observation.challenge or {}
@@ -1126,6 +1316,7 @@ class TunnelBoardApplication:
                     ),
                     "routes": [route.to_dict() for route in client_routes(client)],
                     "routes_pending_apply": client.name in pending_clients,
+                    "route_sync": self._route_sync_summary(client, settings.clients),
                     "favorite": client.favorite,
                     "group": client.group,
                     "services": [
@@ -1898,6 +2089,7 @@ class TunnelBoardApplication:
             self._organization_changed()
             self._set_connection_expected(client, False)
             self.states.delete(client)
+            self.route_sync.forget(client)
             self.service_probe_state.delete_connection(client)
             self.service_probe_scheduler.refresh()
             return {"client": removed.name, "warnings": warnings}
@@ -1985,9 +2177,20 @@ class TunnelBoardApplication:
         }
 
     def remove_route(self, client: str, kind: str, value: str):
+        _settings, selected = self.selected_client(client)
         removed = self.routes.remove(client, kind, value)
+        was_vpn = any(
+            route.origin == ROUTE_ORIGIN_VPN
+            and route.type == removed.kind
+            and route.value == removed.value
+            for route in selected.routes
+        )
+        if was_vpn:
+            # A deleted VPN route is not suggested again until the operator allows it.
+            self.route_sync.ignore_network(client, removed.value)
         return {
             "route": removed.to_dict(),
+            "ignored": was_vpn,
             "pending_apply": self.route_apply.status(self.config_path).pending,
         }
 

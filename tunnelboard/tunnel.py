@@ -59,6 +59,8 @@ from .runtime import RuntimeAdapter, resolve_runtime
 
 
 STATUS_TIMEOUT = 15.0
+COMMAND_ROUTES = "routes"
+MAX_ROUTES_DOCUMENT_BYTES = 256 * 1024
 AUTH_TIMEOUT = 30.0
 MAX_ADDRESSES_PER_HOST = 8
 MAX_ENDPOINTS = 16
@@ -305,6 +307,22 @@ class TunnelAdapter:
             # rather than degraded into a guess.
             return DriverStatus(None, f"the driver returned an unusable status: {error}")
         return DriverStatus(observation)
+
+    def routes(self, settings: Settings, client: Client) -> object:
+        """Read the offered-route list from a verified container.
+
+        The command takes no arguments and no stdin. The returned document is
+        untrusted: the caller validates and re-normalizes every value.
+        """
+        result = self._exec(settings, client, [COMMAND_ROUTES, "--json"])
+        if result.returncode != 0:
+            raise TunnelBoardError("the driver did not return its offered routes")
+        if len(result.stdout) > MAX_ROUTES_DOCUMENT_BYTES:
+            raise TunnelBoardError("the offered routes document is too large")
+        try:
+            return json.loads(result.stdout)
+        except json.JSONDecodeError as error:
+            raise TunnelBoardError("the offered routes document is not JSON") from error
 
     def submit_auth(
         self,

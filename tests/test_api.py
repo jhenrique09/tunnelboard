@@ -439,8 +439,8 @@ class ApiTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             routes,
             [
-                {"kind": "domain", "value": "portal.internal"},
-                {"kind": "domain", "value": "*.apps.internal"},
+                {"kind": "domain", "value": "portal.internal", "origin": "manual"},
+                {"kind": "domain", "value": "*.apps.internal", "origin": "manual"},
             ],
         )
 
@@ -478,6 +478,7 @@ class ApiTestCase(unittest.IsolatedAsyncioTestCase):
                     "kind": "ip",
                     "value": "10.1.0.9/32",
                     "alias": "new.internal",
+                    "origin": "manual",
                 }
             ],
         )
@@ -505,7 +506,7 @@ class ApiTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(updated.json()["pending_apply"])
         routes = (await self.client.get("/api/v1/vpns/beta/routes")).json()["items"]
         self.assertEqual(
-            routes, [{"kind": "network", "value": "198.51.100.0/24"}]
+            routes, [{"kind": "network", "value": "198.51.100.0/24", "origin": "manual"}]
         )
         persisted = json.loads(self.config.read_text(encoding="utf-8"))
         self.assertEqual(
@@ -523,7 +524,7 @@ class ApiTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.status_code, 200)
         routes = (await self.client.get("/api/v1/vpns/beta/routes")).json()["items"]
         self.assertEqual(
-            routes, [{"kind": "network", "value": "198.51.100.0/32"}]
+            routes, [{"kind": "network", "value": "198.51.100.0/32", "origin": "manual"}]
         )
 
     async def test_resource_setup_preview_and_atomic_save_share_the_http_contract(self):
@@ -580,7 +581,9 @@ class ApiTestCase(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(transfer.status_code, 200)
         routes = (await self.client.get("/api/v1/vpns/beta/routes")).json()["items"]
-        self.assertEqual(routes, [{"kind": "network", "value": "10.0.0.0/25"}])
+        self.assertEqual(
+            routes, [{"kind": "network", "value": "10.0.0.0/25", "origin": "manual"}]
+        )
         removed = await self.client.delete(
             "/api/v1/vpns/beta/routes",
             params={"kind": "network", "value": "10.0.0.0/25"},

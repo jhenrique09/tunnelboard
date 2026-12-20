@@ -286,6 +286,11 @@ class VpnStateStore:
                     ),
                 )
 
+    def reconnection_expected(self, client: str) -> bool:
+        """Whether a TunnelBoard-initiated activation expects this connection to reconnect."""
+        with self._lock:
+            return client in self._expected_reconnections
+
     def expect_reconnections(self, clients: tuple[str, ...]) -> None:
         """Mark connections that route activation is about to stop and recreate."""
         with self._lock:

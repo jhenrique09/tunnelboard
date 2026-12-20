@@ -6,7 +6,7 @@
 from __future__ import annotations
 
 import ipaddress
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Iterable
 
 from .core import (
@@ -26,11 +26,16 @@ class RouteValue:
     kind: str
     value: str
     alias: str | None = None
+    # Who manages a saved route: "vpn" or "manual". Set only on saved routes and
+    # never part of route identity, so a requested route equals a saved one.
+    origin: str | None = field(default=None, compare=False)
 
     def to_dict(self) -> dict[str, str]:
         result = {"kind": self.kind, "value": self.value}
         if self.alias:
             result["alias"] = self.alias
+        if self.origin:
+            result["origin"] = self.origin
         return result
 
 
@@ -88,6 +93,7 @@ def client_routes(client: Client) -> tuple[RouteValue, ...]:
             route.type,
             str(ipaddress.ip_network(route.value)) if route.type == "ip" else route.value,
             route.alias,
+            route.origin or "manual",
         )
         for route in client.routes
     )

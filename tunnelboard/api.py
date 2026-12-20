@@ -164,6 +164,48 @@ class ApplyRoutesRequest(BaseModel):
     acknowledged_connections: list[str] = Field(default_factory=list, max_length=256)
 
 
+class RouteSyncSaveRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    expected_fingerprint: str = Field(min_length=64, max_length=64)
+    expected_revision: str = Field(min_length=1, max_length=128)
+    add: list[str] = Field(default_factory=list, max_length=1024)
+    remove: list[str] = Field(default_factory=list, max_length=1024)
+    ignore: list[str] = Field(default_factory=list, max_length=1024)
+
+
+class RouteSyncReviewedRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    expected_fingerprint: str = Field(min_length=64, max_length=64)
+
+
+class RouteSyncSettingsRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    mode: Literal["off", "notify", "sync_automatically"]
+
+
+class RouteSyncRestoreIgnoredRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    networks: list[str] | None = Field(default=None, max_length=1024)
+
+
+class RouteOriginRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    value: str = Field(min_length=1, max_length=43)
+    origin: Literal["manual", "vpn"]
+    expected_revision: str = Field(min_length=1, max_length=128)
+
+
+class RouteOriginClearRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    expected_revision: str | None = Field(default=None, max_length=128)
+
+
 class RestoreRoutingRevisionRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     expected_current_revision_id: str = Field(min_length=1, max_length=128)
@@ -683,6 +725,57 @@ def create_app(
     @app.delete(f"/api/{API_VERSION}/vpns/{{client}}/routes")
     def remove_route(client: str, kind: Literal["domain", "ip", "network"] = Query(), value: str = Query(min_length=1, max_length=253)):
         return domain.remove_route(client, kind, value)
+
+    @app.get(f"/api/{API_VERSION}/vpns/{{client}}/route-sync")
+    def route_sync_status(client: str):
+        return domain.route_sync_status(client)
+
+    @app.get(f"/api/{API_VERSION}/vpns/{{client}}/route-sync/review")
+    def route_sync_review(client: str):
+        return domain.route_sync_review(client)
+
+    @app.post(f"/api/{API_VERSION}/vpns/{{client}}/route-sync/check")
+    def route_sync_check(client: str):
+        return domain.route_sync_check(client)
+
+    @app.post(f"/api/{API_VERSION}/vpns/{{client}}/route-sync/save")
+    def route_sync_save(client: str, payload: RouteSyncSaveRequest):
+        return domain.route_sync_save(
+            client,
+            expected_fingerprint=payload.expected_fingerprint,
+            expected_revision=payload.expected_revision,
+            add=tuple(payload.add),
+            remove=tuple(payload.remove),
+            ignore=tuple(payload.ignore),
+        )
+
+    @app.post(f"/api/{API_VERSION}/vpns/{{client}}/route-sync/mark-reviewed")
+    def route_sync_mark_reviewed(client: str, payload: RouteSyncReviewedRequest):
+        return domain.route_sync_mark_reviewed(client, payload.expected_fingerprint)
+
+    @app.put(f"/api/{API_VERSION}/vpns/{{client}}/route-sync/settings")
+    def route_sync_settings(client: str, payload: RouteSyncSettingsRequest):
+        return domain.route_sync_settings(client, payload.mode)
+
+    @app.post(f"/api/{API_VERSION}/vpns/{{client}}/route-sync/ignored/restore")
+    def route_sync_restore_ignored(client: str, payload: RouteSyncRestoreIgnoredRequest):
+        return domain.route_sync_restore_ignored(
+            client, tuple(payload.networks) if payload.networks is not None else None
+        )
+
+    @app.post(f"/api/{API_VERSION}/vpns/{{client}}/routes/origin")
+    def route_origin_set(client: str, payload: RouteOriginRequest):
+        return domain.route_origin_set(
+            client, payload.value, payload.origin, payload.expected_revision
+        )
+
+    @app.post(f"/api/{API_VERSION}/routes/origins/clear")
+    def route_origin_clear_all(payload: RouteOriginClearRequest):
+        return domain.route_origin_clear_all(payload.expected_revision)
+
+    @app.post(f"/api/{API_VERSION}/ui-actions/take")
+    def take_ui_actions():
+        return domain.take_ui_actions()
 
     @app.post(f"/api/{API_VERSION}/vpns/{{client}}/services/preview")
     def preview_favorite_service(client: str, payload: FavoriteServiceRequest):
