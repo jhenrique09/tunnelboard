@@ -2593,12 +2593,18 @@ def container_state(client: Client, runtime: RuntimeAdapter | None = None) -> st
         return str(error)
     if result.returncode != 0:
         return "not_created"
-    try:
-        state = json.loads(result.stdout)
-    except json.JSONDecodeError:
+    # Imported here: the container service depends on this module.
+    from .containers import parse_inspection
+
+    # The composite inspect output nests the runtime state under "state".
+    state, _image, _labels = parse_inspection(result.stdout)
+    if not isinstance(state, dict) or not state:
         return "unknown"
-    status = state.get("Status", "unknown")
-    health = state.get("Health", {}).get("Status")
+    status = state.get("Status")
+    if not isinstance(status, str) or not status:
+        return "unknown"
+    health = state.get("Health")
+    health = health.get("Status") if isinstance(health, dict) else None
     return f"{status}, health={health}" if health else status
 
 

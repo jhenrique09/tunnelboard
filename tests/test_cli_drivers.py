@@ -326,6 +326,30 @@ class ListingTest(unittest.TestCase):
             )
             self.assertEqual(_cli_auth_method("password"), "senha")
 
+    def test_container_state_reads_the_runtime_inspect_output(self):
+        from types import SimpleNamespace
+
+        from tunnelboard.core import container_state
+
+        runtime = RuntimeAdapter("docker", "/usr/bin/docker", "docker")
+        client = SimpleNamespace(name="customer-a")
+        outputs = {
+            "running, health=healthy": {
+                "state": {"Status": "running", "Health": {"Status": "healthy"}},
+                "image": "sha256:" + "a" * 64,
+                "labels": {},
+            },
+            "exited": {"state": {"Status": "exited"}, "image": None, "labels": None},
+            "unknown": {"state": None, "image": None, "labels": None},
+        }
+        for expected, document in outputs.items():
+            with self.subTest(expected=expected), patch(
+                "tunnelboard.core.run_process",
+                return_value=subprocess.CompletedProcess([], 0, json.dumps(document), ""),
+            ) as run:
+                self.assertEqual(container_state(client, runtime), expected)
+                self.assertEqual(run.call_args.args[0], runtime.inspect_command("tunnelboard-customer-a"))
+
     def test_every_driver_is_listed_with_its_image_state(self):
         from tunnelboard.core import command_drivers
 
