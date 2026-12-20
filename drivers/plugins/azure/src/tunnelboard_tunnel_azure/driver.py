@@ -49,6 +49,7 @@ from tunnelboard_tunnel_agent.management import (
     certificate_verification_failed,
 )
 from tunnelboard_tunnel_agent.plugin import (
+    InvalidResponse,
     PluginContext,
     TunnelPlugin,
     UnsupportedProfile,
@@ -485,8 +486,8 @@ class AzurePlugin(TunnelPlugin):
     async def submit_auth(self, response: ChallengeResponse) -> None:
         challenge = self._challenge
         if challenge is None or challenge.id != response.challenge_id:
-            raise ValueError("there is no matching sign-in request")
-        raise ValueError(
+            raise InvalidResponse("there is no matching sign-in request")
+        raise InvalidResponse(
             "this sign-in is completed in the browser, not by submitting a value"
         )
 

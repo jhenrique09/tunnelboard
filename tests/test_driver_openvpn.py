@@ -32,7 +32,7 @@ from tunnelboard_tunnel_agent.management import (  # noqa: E402
     parse_dynamic_challenge,
     parse_password_request,
 )
-from tunnelboard_tunnel_agent.plugin import PluginContext  # noqa: E402
+from tunnelboard_tunnel_agent.plugin import InvalidResponse, PluginContext  # noqa: E402
 from tunnelboard_tunnel_contract import (  # noqa: E402
     AuthMethod,
     ChallengeResponse,
@@ -392,6 +392,13 @@ class CredentialTest(unittest.IsolatedAsyncioTestCase):
         # One command only: a private key has no user name.
         self.assertEqual(len(self.sent), 1)
         self.assertIn('"opensesame"', self.sent[0])
+
+    async def test_a_missing_field_is_not_a_credential_rejection(self):
+        driver = self.driver()
+        await driver._on_password("Need 'Auth' username/password")
+        with self.assertRaises(InvalidResponse):
+            await driver.submit_auth(ChallengeResponse(driver._challenge.id, {"username": "ana"}))
+        self.assertEqual(self.sent, [])
 
     async def test_an_answer_for_another_challenge_is_refused(self):
         driver = self.driver()

@@ -44,6 +44,7 @@ from tunnelboard_tunnel_agent.bridge import BridgeError, LoopbackBridge
 from tunnelboard_tunnel_agent.callback import SUCCESS_CALLBACK_RESPONSE, callback_response
 from tunnelboard_tunnel_agent.interfaces import NET_CLASS, find_interface
 from tunnelboard_tunnel_agent.plugin import (
+    InvalidResponse,
     PluginContext,
     TunnelPlugin,
     VendorState,
@@ -188,7 +189,7 @@ class _SecretBroker:
     async def submit_otp(self, token: str) -> None:
         pending = self._pending_otp
         if pending is None or pending.done():
-            raise ValueError("the tunnel client is not asking for a token")
+            raise InvalidResponse("the tunnel client is not asking for a token")
         pending.set_result(token)
 
     async def submit_certificate(self, digest: str) -> None:
@@ -198,7 +199,7 @@ class _SecretBroker:
             or pending.done()
             or self._certificate_digest != digest
         ):
-            raise ValueError("the gateway certificate confirmation is no longer pending")
+            raise InvalidResponse("the gateway certificate confirmation is no longer pending")
         pending.set_result(digest)
 
     async def stop(self) -> None:
@@ -286,9 +287,9 @@ def _credential(value: str | None, label: str, limit: int) -> str:
         or value != value.strip()
         or any(character in value for character in "\r\n\0")
     ):
-        raise ValueError(f"the gateway requires a valid {label}")
+        raise InvalidResponse(f"the gateway requires a valid {label}")
     if len(value.encode("utf-8")) > limit:
-        raise ValueError(f"the {label} is too long for openfortivpn")
+        raise InvalidResponse(f"the {label} is too long for openfortivpn")
     return value
 
 
@@ -640,19 +641,19 @@ class FortinetPlugin(TunnelPlugin):
     async def submit_auth(self, response: ChallengeResponse) -> None:
         challenge = self._challenge
         if challenge is None or challenge.id != response.challenge_id:
-            raise ValueError("there is no matching sign-in request")
+            raise InvalidResponse("there is no matching sign-in request")
 
         if challenge.method is AuthMethod.SAML:
             # The browser and the gateway complete this one between themselves; the
             # driver only needed the operator to be told to go and do it.
-            raise ValueError(
+            raise InvalidResponse(
                 "a SAML sign-in is completed in the browser, not by submitting a value"
             )
 
         if challenge.gateway_certificate_sha256 is not None:
             digest = response.fields.get("gateway_certificate_sha256", "").lower()
             if digest != challenge.gateway_certificate_sha256:
-                raise ValueError("the gateway certificate fingerprint does not match")
+                raise InvalidResponse("the gateway certificate fingerprint does not match")
             await self._secrets.submit_certificate(digest)
             self._gateway_certificate_sha256 = digest
             self._challenge = None
@@ -661,9 +662,9 @@ class FortinetPlugin(TunnelPlugin):
         if challenge.method is AuthMethod.OTP:
             token = response.fields.get("otp")
             if not token:
-                raise ValueError("the gateway requires a two-factor token")
+                raise InvalidResponse("the gateway requires a two-factor token")
             if self._process is None:
-                raise ValueError("the tunnel client is no longer running")
+                raise InvalidResponse("the tunnel client is no longer running")
             token = _credential(token, "two-factor token", 64)
             await self._secrets.submit_otp(token)
             self._challenge = None

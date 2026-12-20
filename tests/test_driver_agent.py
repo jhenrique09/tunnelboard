@@ -51,6 +51,7 @@ from tunnelboard_tunnel_agent.firewall import (  # noqa: E402
     render_transaction,
 )
 from tunnelboard_tunnel_agent.plugin import (  # noqa: E402
+    InvalidResponse,
     PluginContext,
     TunnelPlugin,
     UnsupportedProfile,
@@ -1641,6 +1642,53 @@ class ChallengeLifecycleTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(retried["code"], "control.auth.retry_required")
         self.assertEqual(retried["arguments"], {})
 
+    async def test_a_malformed_answer_can_be_corrected_within_the_window(self):
+        agent = self.build()
+        challenge = await self.raise_challenge(agent)
+
+        async def malformed(_response):
+            raise InvalidResponse("the gateway requires a valid username")
+
+        self.plugin.submit_auth = malformed  # type: ignore[method-assign]
+        payload = {"response": {"challenge_id": challenge.id, "fields": {"username": " "}}}
+        result = await agent._submit_auth(payload)
+
+        self.assertEqual(result["code"], "control.auth.invalid_response")
+        self.assertIsNot(agent.observation().state, TunnelState.FAILED)
+        self.assertFalse(agent._auth_rejected)
+        del self.plugin.submit_auth
+        self.assertTrue((await agent._submit_auth(payload))["ok"])
+
+    async def test_an_unexpected_delivery_failure_fails_closed(self):
+        agent = self.build()
+        challenge = await self.raise_challenge(agent)
+
+        async def broken(_response):
+            raise OSError("the management interface is gone")
+
+        self.plugin.submit_auth = broken  # type: ignore[method-assign]
+        result = await agent._submit_auth(
+            {"response": {"challenge_id": challenge.id, "fields": {"otp": "1"}}}
+        )
+
+        self.assertFalse(result["ok"])
+        observation = agent.observation()
+        self.assertIs(observation.state, TunnelState.FAILED)
+        self.assertIs(observation.error_code, ErrorCode.VENDOR_PROCESS_FAILED)
+
+    async def test_a_late_answer_does_not_restart_the_challenge_window(self):
+        agent = self.build()
+        challenge = await self.raise_challenge(agent)
+        agent._challenge.deadline = -1  # type: ignore[union-attr]
+        result = await agent._submit_auth(
+            {"response": {"challenge_id": challenge.id, "fields": {"password": "x"}}}
+        )
+        self.assertEqual(result["code"], "control.auth.expired")
+
+        await agent._cycle()
+
+        self.assertIs(agent.observation().error_code, ErrorCode.AUTH_TIMEOUT)
+
     async def test_cancelling_stops_the_attempt(self):
         agent = self.build()
         challenge = await self.raise_challenge(agent)
@@ -1802,6 +1850,16 @@ class ServeEntrypointTest(unittest.IsolatedAsyncioTestCase):
         ):
             self.assertEqual(await cli.serve(Path("driver.json")), 0)
         self.assertIs(constructor.call_args.kwargs["resolver_reset"], real_reset)
+
+
+class HealthCommandTest(unittest.TestCase):
+    def test_an_unreachable_driver_is_unhealthy_not_docker_reserved(self):
+        # Docker reserves health check exit status 2.
+        from tunnelboard_tunnel_agent import cli
+        from tunnelboard_tunnel_agent.control import ControlError
+
+        with patch.object(cli, "request", side_effect=ControlError("no socket")):
+            self.assertEqual(cli.command_health("/run/none.sock"), 1)
 
 
 class PluginValidationTest(unittest.TestCase):

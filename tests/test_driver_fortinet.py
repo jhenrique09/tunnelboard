@@ -26,7 +26,7 @@ for _source in ("drivers/agent/src", "drivers/plugins/fortinet/src"):
     if _path not in sys.path:
         sys.path.insert(0, _path)
 
-from tunnelboard_tunnel_agent.plugin import PluginContext  # noqa: E402
+from tunnelboard_tunnel_agent.plugin import InvalidResponse, PluginContext  # noqa: E402
 from tunnelboard_tunnel_agent.callback import (  # noqa: E402
     SUCCESS_CALLBACK_RESPONSE,
     callback_response,
@@ -424,6 +424,17 @@ class SignInFlowTest(unittest.IsolatedAsyncioTestCase):
                 )
             )
         self.assertIsNone(driver._process)
+
+    async def test_a_malformed_answer_is_not_a_credential_rejection(self):
+        # The agent ends the connection on a rejection; a malformed answer never
+        # reached the gateway and may be corrected.
+        driver = plugin()
+        await driver.start()
+        challenge = (await driver.observe()).challenge
+        with self.assertRaises(InvalidResponse):
+            await driver.submit_auth(
+                ChallengeResponse(challenge.id, {"username": "ana", "password": ""})
+            )
 
     async def test_an_empty_username_is_refused_before_a_process_is_started(self):
         driver = plugin()

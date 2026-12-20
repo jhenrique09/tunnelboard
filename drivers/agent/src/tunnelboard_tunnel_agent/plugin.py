@@ -43,6 +43,15 @@ class UnsupportedProfile(ValueError):
     """
 
 
+class InvalidResponse(ValueError):
+    """The answer is malformed or no longer applies; it was not a rejection.
+
+    Raised from `submit_auth` for a missing field, a value the vendor cannot carry,
+    or a question the vendor is no longer asking. The challenge stays answerable.
+    A plain `ValueError` there means the answer itself was refused.
+    """
+
+
 def new_challenge_id() -> str:
     """An unpredictable, single-use identifier for one authentication request."""
     return secrets.token_urlsafe(CHALLENGE_ID_BYTES)
@@ -155,7 +164,11 @@ class TunnelPlugin:
         raise NotImplementedError
 
     async def submit_auth(self, response: ChallengeResponse) -> None:
-        """Answer the active challenge. Raise `ValueError` on a rejected answer."""
+        """Answer the active challenge.
+
+        Raise `InvalidResponse` for an answer that cannot be used as given, and a
+        plain `ValueError` only for one that was refused.
+        """
         raise NotImplementedError(
             f"{self.kind} declared an interactive method but cannot accept a response"
         )

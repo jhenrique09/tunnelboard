@@ -36,7 +36,13 @@ from tunnelboard_tunnel_contract import (
 
 from .control import ControlServer
 from .firewall import Firewall, FirewallError, FirewallPolicy
-from .plugin import PluginContext, TunnelPlugin, UnsupportedProfile, VendorState
+from .plugin import (
+    InvalidResponse,
+    PluginContext,
+    TunnelPlugin,
+    UnsupportedProfile,
+    VendorState,
+)
 from .redact import redact_line
 from .socks import ProxyError, Socks5Proxy
 
@@ -579,15 +585,28 @@ class DriverAgent:
         if active.answered:
             return {"ok": False, "code": "control.auth.already_answered", "arguments": {}}
         if self._clock().time() > active.deadline:
-            self._challenge = None
+            # The challenge stays recorded: the next cycle fails it as a timeout.
+            # Dropping it here would let the vendor's still-pending question be
+            # recorded again with a fresh window.
             return {"ok": False, "code": "control.auth.expired", "arguments": {}}
         active.answered = True
         try:
             await self.plugin.submit_auth(response)
+        except InvalidResponse as error:
+            # Not a refusal: nothing reached the gateway, so the operator may
+            # correct the answer within the same window.
+            active.answered = False
+            self._log(str(error))
+            return {"ok": False, "code": "control.auth.invalid_response", "arguments": {}}
         except ValueError as error:
             self._auth_rejected = True
             self._fail(ErrorCode.CREDENTIALS_REJECTED, str(error))
             return {"ok": False, "code": "control.auth.rejected", "arguments": {}}
+        except Exception as error:  # noqa: BLE001 - an answer may be half-delivered
+            # Whether the vendor consumed the answer is unknown, so it cannot be
+            # offered again; fail closed with a reason that is not a rejection.
+            self._fail(ErrorCode.VENDOR_PROCESS_FAILED, str(error))
+            return {"ok": False, "code": "control.auth.failed", "arguments": {}}
         self._enter(TunnelState.CONNECTING, message_code="driver.state.completing_sign_in")
         return {"ok": True}
 

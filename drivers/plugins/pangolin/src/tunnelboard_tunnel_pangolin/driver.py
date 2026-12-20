@@ -39,6 +39,7 @@ from tunnelboard_tunnel_agent.dns_hook import activate as activate_dns
 from tunnelboard_tunnel_agent.dns_hook import restore as restore_dns
 from tunnelboard_tunnel_agent.interfaces import find_interface
 from tunnelboard_tunnel_agent.plugin import (
+    InvalidResponse,
     PluginContext,
     TunnelPlugin,
     VendorState,
@@ -732,7 +733,7 @@ class PangolinPlugin(TunnelPlugin):
         return tuple(found)
 
     async def submit_auth(self, response: ChallengeResponse) -> None:
-        raise ValueError("Pangolin device authorization is completed in the browser")
+        raise InvalidResponse("Pangolin device authorization is completed in the browser")
 
     async def cancel_auth(self, challenge_id: str) -> None:
         if self._challenge is not None and challenge_id != self._challenge.id:

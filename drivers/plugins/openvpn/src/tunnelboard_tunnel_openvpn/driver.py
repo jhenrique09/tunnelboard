@@ -46,6 +46,7 @@ from tunnelboard_tunnel_agent.management import (
     static_challenge_password,
 )
 from tunnelboard_tunnel_agent.plugin import (
+    InvalidResponse,
     PluginContext,
     TunnelPlugin,
     UnsupportedProfile,
@@ -341,22 +342,22 @@ class OpenvpnPlugin(TunnelPlugin):
     async def submit_auth(self, response: ChallengeResponse) -> None:
         challenge = self._challenge
         if challenge is None or challenge.id != response.challenge_id:
-            raise ValueError("there is no matching credential request")
+            raise InvalidResponse("there is no matching credential request")
         if challenge.method is AuthMethod.PASSWORD:
             username = response.fields.get("username")
             password = response.fields.get("password")
             if not username or not password:
-                raise ValueError("the gateway requires a username and a password")
+                raise InvalidResponse("the gateway requires a username and a password")
             self._username, self._password = username, password
         elif challenge.method is AuthMethod.OTP:
             code = response.fields.get("otp")
             if not code:
-                raise ValueError("the gateway requires a one-time code")
+                raise InvalidResponse("the gateway requires a one-time code")
             self._response = code
         else:
             passphrase = response.fields.get("passphrase")
             if not passphrase:
-                raise ValueError("the private key requires a passphrase")
+                raise InvalidResponse("the private key requires a passphrase")
             self._passphrase = passphrase
         self._challenge = None
         await self._answer()

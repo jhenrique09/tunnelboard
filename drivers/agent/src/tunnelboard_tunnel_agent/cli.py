@@ -154,9 +154,9 @@ def command_health(socket_path: str) -> int:
     try:
         response = request({"command": "health"}, path=socket_path)
     except ControlError:
-        # The driver is not answering at all. Distinct from "answering, unhealthy",
-        # because a container runtime treats them the same but an operator must not.
-        return EXIT_UNAVAILABLE
+        # The driver is not answering at all. Docker reserves health check status
+        # 2, so this is reported as unhealthy; `status` still tells the two apart.
+        return EXIT_ERROR
     return EXIT_OK if response.get("healthy") is True else EXIT_ERROR
 
 

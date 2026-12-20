@@ -190,6 +190,17 @@ class ObservationTest(unittest.TestCase):
         self.assertEqual(ErrorCode.TUNNEL_LOST.value, "tunnel_lost")
 
 
+class ObservationNumberTest(unittest.TestCase):
+    def test_a_non_integer_restart_count_is_a_contract_error(self):
+        payload = Observation(
+            state=TunnelState.CONNECTING, kind="openvpn", client="customer-a"
+        ).to_dict()
+        for value in ("2", "many", True, 1.5, -1):
+            with self.subTest(value=value):
+                with self.assertRaises(ContractError):
+                    Observation.from_dict({**payload, "restart_count": value})
+
+
 class ChallengeTest(unittest.TestCase):
     def test_identifier_must_be_unpredictable_sized(self):
         with self.assertRaises(ContractError):
@@ -198,6 +209,13 @@ class ChallengeTest(unittest.TestCase):
     def test_expiry_is_bounded(self):
         with self.assertRaises(ContractError):
             Challenge("a" * 22, AuthMethod.SAML, expires_in=86400)
+
+    def test_a_non_integer_expiry_is_a_contract_error(self):
+        payload = Challenge("a" * 22, AuthMethod.OTP).to_dict()
+        for value in ("300", "soon", True, 1.5, None):
+            with self.subTest(value=value):
+                with self.assertRaises(ContractError):
+                    Challenge.from_dict({**payload, "expires_in": value})
 
     def test_gateway_certificate_confirmation_round_trips_as_typed_metadata(self):
         challenge = Challenge(
