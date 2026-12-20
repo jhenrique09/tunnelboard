@@ -155,6 +155,7 @@ class ApplicationPreferencesRequest(BaseModel):
     show_in_tray: bool
     start_at_login: bool
     locale: Literal["system", "en", "pt-BR"]
+    unavailable_page: bool | None = None
 
 
 class ApplyRoutesRequest(BaseModel):
@@ -417,7 +418,20 @@ def create_app(
             show_in_tray=payload.show_in_tray,
             start_at_login=payload.start_at_login,
             locale=payload.locale,
+            unavailable_page=payload.unavailable_page,
         )
+
+    @app.get(f"/api/{API_VERSION}/unavailable-page")
+    def unavailable_page_info():
+        return domain.unavailable_page_info()
+
+    @app.post(f"/api/{API_VERSION}/unavailable-page/certificate", status_code=status.HTTP_202_ACCEPTED)
+    def install_unavailable_page_certificate():
+        return domain.install_unavailable_page_certificate()
+
+    @app.delete(f"/api/{API_VERSION}/unavailable-page/certificate", status_code=status.HTTP_202_ACCEPTED)
+    def remove_unavailable_page_certificate():
+        return domain.remove_unavailable_page_certificate()
 
     @app.get(f"/api/{API_VERSION}/drivers")
     def list_drivers():

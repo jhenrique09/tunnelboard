@@ -86,7 +86,8 @@ from .resource_setup import (
 from .routing_history import RoutingHistoryError, RoutingHistoryStore, UnavailableRoutingHistoryStore
 from .routes import RouteService, client_routes
 from .service_probes import ServiceProbeScheduler, ServiceProbeStateStore, default_service_probe_service
-from .routing_service import routing_service_config_sha256
+from .routing_service import RoutingServiceClient, routing_service_config_sha256
+from .unavailable_page import UnavailablePagePublisher, UnavailablePageTrust, lease_document
 from .runtime import (
     ContainerRuntimeUnavailableError,
     RuntimeUnavailableError,
@@ -295,6 +296,8 @@ class TunnelBoardApplication:
         favorite_service_service: FavoriteServiceService | None = None,
         service_probe_service=None,
         service_probe_scheduler: ServiceProbeScheduler | None = None,
+        unavailable_page_client_factory=None,
+        unavailable_page_trust: UnavailablePageTrust | None = None,
     ) -> None:
         selected_config = Path(config_path or (paths or DEFAULT_PATHS).config)
         resolved_config = selected_config.resolve()
@@ -406,6 +409,24 @@ class TunnelBoardApplication:
             self._run_scheduled_service_probe,
         )
         self._background_services_started = False
+        # Only the real provider talks to the installed routing service; a test or
+        # an alternative provider must supply its own client to publish leases.
+        if unavailable_page_client_factory is None and host_tun_provider_factory is host_tun_provider:
+            unavailable_page_client_factory = functools.partial(
+                lambda settings, paths: RoutingServiceClient(settings, paths=paths, timeout=2.0),
+                paths=paths,
+            )
+        self.unavailable_page_client_factory = unavailable_page_client_factory
+        self.unavailable_page = (
+            UnavailablePagePublisher(unavailable_page_client_factory)
+            if unavailable_page_client_factory is not None
+            else None
+        )
+        self.unavailable_trust = unavailable_page_trust or (
+            UnavailablePageTrust(unavailable_page_client_factory)
+            if unavailable_page_client_factory is not None
+            else None
+        )
         executable = Path(sys.executable) if bool(getattr(sys, "frozen", False)) else None
         self.preferences = preference_service or PreferenceService(
             paths.preferences,
@@ -576,7 +597,93 @@ class TunnelBoardApplication:
 
     def poll_connections(self) -> None:
         settings = load_settings(self.config_path)
-        self._observe_connections(settings)
+        runtime, observations, statuses = self._observe_connections(settings)
+        if self._background_services_started:
+            self._publish_unavailable_page(settings, runtime, observations, statuses)
+
+    def _publish_unavailable_page(self, settings, runtime, observations, statuses) -> None:
+        """Tell the routing service which routed websites should show the page."""
+        if self.unavailable_page is None:
+            return
+        try:
+            preferences = self.preferences.read()
+            enabled = preferences.unavailable_page
+            https = bool(
+                enabled
+                and self.unavailable_trust is not None
+                and self.unavailable_trust.trusted(settings)
+            )
+            document = lease_document(
+                settings.clients,
+                statuses,
+                observations,
+                runtime_ready=bool(getattr(runtime, "ready", False)),
+                locale=effective_locale(preferences.locale),
+                https=https,
+                enabled=enabled,
+            )
+            self.unavailable_page.publish(settings, document)
+        except Exception:
+            # The page is a courtesy: it must never disturb connection monitoring.
+            pass
+
+    def unavailable_page_info(self) -> dict[str, object]:
+        settings = load_settings(self.config_path)
+        enabled = self.preferences.read().unavailable_page
+        info: dict[str, object] = {
+            "enabled": enabled,
+            "address": settings.unavailable_page,
+            "service_state": "unavailable",
+            "https": {"supported": False, "installed": False, "trusted": False},
+        }
+        if self.unavailable_page_client_factory is None:
+            return info
+        try:
+            status = self.unavailable_page_client_factory(settings).request("unavailable-status")
+            info["service_state"] = str(status.get("state", "inactive"))
+            info["parked"] = [
+                str(tag)[4:] for tag in status.get("parked", []) if str(tag).startswith("vpn-")
+            ]
+        except TunnelBoardError:
+            pass
+        if self.unavailable_trust is not None:
+            info["https"] = self.unavailable_trust.status(settings)
+        return info
+
+    def install_unavailable_page_certificate(self):
+        def work(update):
+            update("preparing_certificate", "operation.unavailable_page.preparing")
+            settings = load_settings(self.config_path)
+            if self.unavailable_trust is None:
+                raise TunnelBoardError("the routing service is not available")
+            update("trusting_certificate", "operation.unavailable_page.trusting")
+            result = self.unavailable_trust.install(settings)
+            if self.unavailable_page is not None:
+                self.unavailable_page.reset()
+            return result
+
+        return {
+            "operation": self._submit_operation(
+                "install_unavailable_page_certificate", work
+            ).to_dict()
+        }
+
+    def remove_unavailable_page_certificate(self):
+        def work(update):
+            update("removing_certificate", "operation.unavailable_page.removing")
+            settings = load_settings(self.config_path)
+            if self.unavailable_trust is None:
+                raise TunnelBoardError("the routing service is not available")
+            result = self.unavailable_trust.remove(settings)
+            if self.unavailable_page is not None:
+                self.unavailable_page.reset()
+            return result
+
+        return {
+            "operation": self._submit_operation(
+                "remove_unavailable_page_certificate", work
+            ).to_dict()
+        }
 
     def _observe_connections(self, settings):
         # Monitoring and UI requests must publish in the order they inspect.
@@ -841,12 +948,19 @@ class TunnelBoardApplication:
         return self.preferences.reconcile_autostart()
 
     def update_application_preferences(
-        self, *, show_in_tray: bool, start_at_login: bool, locale: str
+        self,
+        *,
+        show_in_tray: bool,
+        start_at_login: bool,
+        locale: str,
+        unavailable_page: bool | None = None,
     ) -> dict[str, bool | str]:
+        options = {} if unavailable_page is None else {"unavailable_page": unavailable_page}
         updated = self.preferences.update(
             show_in_tray=show_in_tray,
             start_at_login=start_at_login,
             locale=locale,
+            **options,
         ).to_dict()
         if self.preference_sink is not None:
             self.preference_sink(updated)
@@ -2004,6 +2118,13 @@ class TunnelBoardApplication:
             service_removed = installation_marker_path(settings).is_file()
             if service_removed:
                 update("removing_service", "operation.uninstall.removing_service")
+                if self.unavailable_trust is not None:
+                    try:
+                        # The trust lives in the user's keychain, which the
+                        # service uninstaller cannot reach.
+                        self.unavailable_trust.remove(settings)
+                    except (TunnelBoardError, OSError):
+                        pass
                 self.host_tun_provider_factory(settings).uninstall()
             return {
                 **cleanup.to_dict(),

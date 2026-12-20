@@ -31,6 +31,8 @@ class ApplicationPreferences:
     show_in_tray: bool = True
     start_at_login: bool = False
     locale: str = "system"
+    # Routed websites show TunnelBoard's page while their connection is down.
+    unavailable_page: bool = True
 
     def to_dict(self) -> dict[str, bool | str]:
         return asdict(self)
@@ -57,14 +59,24 @@ class PreferenceService:
                 preferences.show_in_tray,
                 preferences.start_at_login,
                 preferences.locale,
+                preferences.unavailable_page,
             )
         return changed
 
     def update(
-        self, *, show_in_tray: bool, start_at_login: bool, locale: str = "system"
+        self,
+        *,
+        show_in_tray: bool,
+        start_at_login: bool,
+        locale: str = "system",
+        unavailable_page: bool | None = None,
     ) -> ApplicationPreferences:
         if locale not in SUPPORTED_PREFERENCES:
             raise TunnelBoardError("application locale is invalid")
+        if unavailable_page is None:
+            unavailable_page = self.read().unavailable_page
+        if not isinstance(unavailable_page, bool):
+            raise TunnelBoardError("the unavailable page preference is invalid")
         previous_autostart = self.autostart.enabled()
         if start_at_login:
             if previous_autostart:
@@ -74,7 +86,7 @@ class PreferenceService:
         elif previous_autostart:
             self.autostart.disable()
         try:
-            self._write(show_in_tray, start_at_login, locale)
+            self._write(show_in_tray, start_at_login, locale, unavailable_page)
         except Exception:
             if start_at_login != previous_autostart:
                 try:
@@ -111,15 +123,23 @@ class PreferenceService:
             document["start_at_login"], bool
         ):
             return ApplicationPreferences(**document), True
+        current = {"show_in_tray", "start_at_login", "locale"}
         if (
-            keys != {"show_in_tray", "start_at_login", "locale"}
+            keys not in (current, current | {"unavailable_page"})
             or not isinstance(document["start_at_login"], bool)
             or document["locale"] not in SUPPORTED_PREFERENCES
+            or not isinstance(document.get("unavailable_page", True), bool)
         ):
             raise TunnelBoardError("application preferences are invalid")
-        return ApplicationPreferences(**document), False
+        return ApplicationPreferences(**document), keys == current
 
-    def _write(self, show_in_tray: bool, start_at_login: bool, locale: str) -> None:
+    def _write(
+        self,
+        show_in_tray: bool,
+        start_at_login: bool,
+        locale: str,
+        unavailable_page: bool = True,
+    ) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         if os.name != "nt":
             self.path.parent.chmod(0o700)
@@ -136,6 +156,7 @@ class PreferenceService:
                         "show_in_tray": show_in_tray,
                         "start_at_login": start_at_login,
                         "locale": locale,
+                        "unavailable_page": unavailable_page,
                     },
                     stream,
                     indent=2,

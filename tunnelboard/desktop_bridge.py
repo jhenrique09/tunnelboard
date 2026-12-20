@@ -145,6 +145,9 @@ class DesktopBridge:
             "stop_routing_service": lambda _payload: application.stop_routing_service(),
             "uninstall_routing_service": lambda _payload: application.uninstall_routing_service(),
             "prepare_uninstall": lambda _payload: application.prepare_uninstall(),
+            "unavailable_page": lambda _payload: application.unavailable_page_info(),
+            "install_unavailable_page_certificate": lambda _payload: application.install_unavailable_page_certificate(),
+            "remove_unavailable_page_certificate": lambda _payload: application.remove_unavailable_page_certificate(),
         }
 
     def _system_info(self, _payload: dict[str, Any]) -> dict[str, object]:
@@ -488,15 +491,22 @@ class DesktopBridge:
         return self.application.check_prerequisites(runtime=runtime)
 
     def _update_application_preferences(self, payload):
-        if set(payload) != {"show_in_tray", "start_at_login", "locale"}:
+        required = {"show_in_tray", "start_at_login", "locale"}
+        if set(payload) not in (required, required | {"unavailable_page"}):
             raise TunnelBoardError("application preferences payload is invalid")
         locale = self._string(payload["locale"], "locale", 6)
         if locale not in {"system", "en", "pt-BR"}:
             raise TunnelBoardError("application locale is invalid")
+        options = {}
+        if "unavailable_page" in payload:
+            options["unavailable_page"] = self._boolean(
+                payload["unavailable_page"], "unavailable_page"
+            )
         return self.application.update_application_preferences(
             show_in_tray=self._boolean(payload["show_in_tray"], "show_in_tray"),
             start_at_login=self._boolean(payload["start_at_login"], "start_at_login"),
             locale=locale,
+            **options,
         )
 
     def _compose_logs(self, payload):

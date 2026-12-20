@@ -1,0 +1,374 @@
+# SPDX-FileCopyrightText: 2026 José Henrique
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+"""The page a routed website shows while its connection is not healthy.
+
+The routing service owns the listener, the certificate authority, and the selector
+positions. This module only reports, under a short lease, which connections are
+not healthy and why, and asks the operator to trust the authority for HTTPS in the
+user's own keychain. Without a renewed lease the service returns every selector to
+its connection, so a closed or crashed application leaves the previous behavior.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import os
+import platform
+import ssl
+import subprocess
+import tempfile
+import threading
+import time
+from pathlib import Path
+from typing import Any, Callable, Mapping, Sequence
+
+from .errors import TunnelBoardError
+
+
+LEASE_TTL_SECONDS = 30
+RENEW_INTERVAL_SECONDS = 10.0
+UNAVAILABLE_RETRY_SECONDS = 30.0
+TRUST_CACHE_SECONDS = 300.0
+SECURITY = "/usr/bin/security"
+
+REASONS = frozenset(
+    {
+        "stopped",
+        "starting",
+        "reconnecting",
+        "sign_in_required",
+        "credentials_required",
+        "code_required",
+        "browser_sign_in_required",
+        "device_authorization_required",
+        "certificate_confirmation_required",
+        "update_required",
+        "runtime_unavailable",
+        "failed",
+    }
+)
+
+CHALLENGE_REASONS = {
+    "password": "credentials_required",
+    "otp": "code_required",
+    "saml": "browser_sign_in_required",
+    "oidc": "browser_sign_in_required",
+    "device": "device_authorization_required",
+    "certificate": "certificate_confirmation_required",
+}
+
+RECONNECTING_MESSAGE_CODE = "driver.state.reconnecting"
+
+
+def _healthy(observation: Any) -> bool:
+    return (
+        getattr(observation, "status", None) == "connected"
+        and getattr(observation, "killswitch_active", None) is True
+        and getattr(observation, "socks_reachable", None) is True
+    )
+
+
+def parked_reason(status: str, observation: Any, runtime_ready: bool) -> str | None:
+    """Why a connection's routed websites should show the page, or None when healthy.
+
+    ``status`` is the state the dashboard shows, which already hides a stored
+    password being answered; ``observation`` is the driver's own report.
+    """
+    if not runtime_ready:
+        return "runtime_unavailable"
+    identity = getattr(observation, "identity", None)
+    if identity == "foreign_image":
+        return "update_required"
+    if status == "connected" and _healthy(observation):
+        return None
+    if identity in {"foreign_project", "unknown"} and getattr(
+        observation, "container_running", False
+    ):
+        return "failed"
+    if status == "stopped":
+        return "stopped"
+    if status in {"connecting", "starting"}:
+        return "starting"
+    if status == "connected":
+        # The driver reports a tunnel, but the health conjunction is not met yet.
+        return "starting"
+    if status == "auth_required":
+        challenge = getattr(observation, "challenge", None) or {}
+        return CHALLENGE_REASONS.get(str(challenge.get("method", "")), "sign_in_required")
+    if (
+        status == "degraded"
+        and getattr(observation, "driver_message_code", None) == RECONNECTING_MESSAGE_CODE
+    ):
+        return "reconnecting"
+    return "failed"
+
+
+def lease_document(
+    clients: Sequence[Any],
+    statuses: Mapping[str, Any],
+    observations: Mapping[str, Any],
+    *,
+    runtime_ready: bool,
+    locale: str,
+    https: bool,
+    enabled: bool,
+) -> dict[str, Any]:
+    parked: dict[str, str] = {}
+    if enabled:
+        for client in clients:
+            state = statuses.get(client.name)
+            observation = observations.get(client.name)
+            if state is None or observation is None:
+                continue
+            reason = parked_reason(str(state.status), observation, runtime_ready)
+            if reason is not None:
+                parked[client.tag] = reason
+    return {
+        "ttl_seconds": LEASE_TTL_SECONDS,
+        "locale": locale if locale in {"en", "pt-BR"} else "en",
+        "https": bool(https and enabled),
+        "parked": parked,
+    }
+
+
+ClientFactory = Callable[[Any], Any]
+
+
+class UnavailablePagePublisher:
+    """Renew the lease from the connection monitor, and only when it matters."""
+
+    def __init__(
+        self,
+        client_factory: ClientFactory,
+        *,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self.client_factory = client_factory
+        self.clock = clock
+        self._lock = threading.Lock()
+        self._last_document: dict[str, Any] | None = None
+        self._last_sent = float("-inf")
+        self._retry_after = float("-inf")
+        self.last_status: dict[str, Any] | None = None
+
+    def publish(self, settings: Any, document: dict[str, Any]) -> bool:
+        with self._lock:
+            now = self.clock()
+            if now < self._retry_after:
+                return False
+            changed = document != self._last_document
+            if not changed and now - self._last_sent < RENEW_INTERVAL_SECONDS:
+                return False
+            if not changed and not document["parked"] and self._last_document is not None:
+                # Nothing is parked and the service already knows; the lease may
+                # simply lapse, which has the same effect.
+                return False
+            try:
+                status = self.client_factory(settings).request(
+                    "unavailable-lease", lease=document
+                )
+            except TunnelBoardError:
+                # Not installed, not running, or older than this application. The
+                # previous behavior holds until the service can take a lease.
+                self._retry_after = now + UNAVAILABLE_RETRY_SECONDS
+                self._last_document = None
+                return False
+            self._last_document = document
+            self._last_sent = now
+            self.last_status = status if isinstance(status, dict) else None
+            return True
+
+    def reset(self) -> None:
+        with self._lock:
+            self._last_document = None
+            self._last_sent = float("-inf")
+            self._retry_after = float("-inf")
+
+
+Runner = Callable[..., subprocess.CompletedProcess]
+
+
+def _run(arguments: Sequence[str], **options: Any) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        list(arguments),
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        timeout=options.pop("timeout", 120),
+        check=False,
+        **options,
+    )
+
+
+class UnavailablePageTrust:
+    """Trust the service's authority for SSL in the user's login keychain (macOS).
+
+    The user trust domain needs the operator's own confirmation and no
+    administrator rights. Verification asks the operating system to evaluate a
+    probe certificate issued for a reserved name, so it reflects exactly what a
+    browser using the system trust store would decide.
+    """
+
+    def __init__(
+        self,
+        client_factory: ClientFactory,
+        *,
+        system: str | None = None,
+        runner: Runner = _run,
+        clock: Callable[[], float] = time.monotonic,
+        temporary_root: Path | None = None,
+    ) -> None:
+        self.client_factory = client_factory
+        self.system = system or platform.system()
+        self.runner = runner
+        self.clock = clock
+        self.temporary_root = temporary_root
+        self._lock = threading.Lock()
+        self._cached: tuple[float, bool] | None = None
+
+    @property
+    def supported(self) -> bool:
+        return self.system == "Darwin"
+
+    def _certificate(self, settings: Any, operation: str) -> dict[str, Any]:
+        result = self.client_factory(settings).request(
+            "unavailable-certificate", operation=operation
+        )
+        if not isinstance(result, dict):
+            raise TunnelBoardError("the routing service returned an invalid certificate")
+        certificate = result.get("certificate")
+        if certificate is not None and (
+            not isinstance(certificate, str)
+            or not certificate.startswith("-----BEGIN CERTIFICATE-----")
+            or len(certificate) > 16_384
+        ):
+            raise TunnelBoardError("the routing service returned an invalid certificate")
+        return result
+
+    def _files(self, documents: Mapping[str, str]):
+        directory = tempfile.TemporaryDirectory(
+            prefix="tunnelboard-unavailable-", dir=self.temporary_root
+        )
+        paths = {}
+        for name, content in documents.items():
+            path = Path(directory.name) / f"{name}.pem"
+            descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(descriptor, "w", encoding="ascii") as stream:
+                stream.write(content)
+            paths[name] = str(path)
+        return directory, paths
+
+    def _login_keychain(self) -> str:
+        result = self.runner([SECURITY, "login-keychain"], timeout=10)
+        candidate = result.stdout.strip().strip('"') if result.returncode == 0 else ""
+        if candidate.endswith(".keychain-db") or candidate.endswith(".keychain"):
+            return candidate
+        return str(Path.home() / "Library/Keychains/login.keychain-db")
+
+    def _verify(self, settings: Any) -> bool:
+        result = self._certificate(settings, "probe")
+        certificate, probe, name = (
+            result.get("certificate"),
+            result.get("probe"),
+            result.get("probe_name"),
+        )
+        if not certificate or not isinstance(probe, str) or not isinstance(name, str):
+            return False
+        directory, paths = self._files({"probe": probe, "authority": certificate})
+        with directory:
+            verification = self.runner(
+                [
+                    SECURITY,
+                    "verify-cert",
+                    "-c",
+                    paths["probe"],
+                    "-c",
+                    paths["authority"],
+                    "-p",
+                    "ssl",
+                    "-n",
+                    name,
+                    "-L",
+                    "-q",
+                ],
+                timeout=20,
+            )
+        return verification.returncode == 0
+
+    def trusted(self, settings: Any, *, refresh: bool = False) -> bool:
+        if not self.supported:
+            return False
+        with self._lock:
+            now = self.clock()
+            if not refresh and self._cached is not None and now - self._cached[0] < TRUST_CACHE_SECONDS:
+                return self._cached[1]
+            try:
+                value = self._verify(settings)
+            except (TunnelBoardError, OSError, subprocess.SubprocessError):
+                value = False
+            self._cached = (now, value)
+            return value
+
+    def status(self, settings: Any) -> dict[str, Any]:
+        if not self.supported:
+            return {"supported": False, "installed": False, "trusted": False}
+        try:
+            installed = self._certificate(settings, "read").get("certificate") is not None
+        except TunnelBoardError:
+            return {"supported": True, "installed": False, "trusted": False, "available": False}
+        return {
+            "supported": True,
+            "available": True,
+            "installed": installed,
+            "trusted": installed and self.trusted(settings),
+        }
+
+    def install(self, settings: Any) -> dict[str, Any]:
+        if not self.supported:
+            raise TunnelBoardError("HTTPS for the unavailable page is available only on macOS")
+        certificate = self._certificate(settings, "create").get("certificate")
+        if not certificate:
+            raise TunnelBoardError("the routing service did not create the certificate")
+        directory, paths = self._files({"authority": certificate})
+        with directory:
+            result = self.runner(
+                [
+                    SECURITY,
+                    "add-trusted-cert",
+                    "-r",
+                    "trustRoot",
+                    "-p",
+                    "ssl",
+                    "-k",
+                    self._login_keychain(),
+                    paths["authority"],
+                ]
+            )
+        if result.returncode != 0:
+            raise TunnelBoardError("the certificate was not trusted; the request was cancelled or refused")
+        if not self.trusted(settings, refresh=True):
+            raise TunnelBoardError("macOS did not confirm trust in the certificate")
+        return self.status(settings)
+
+    def remove(self, settings: Any) -> dict[str, Any]:
+        if not self.supported:
+            return {"supported": False, "installed": False, "trusted": False}
+        certificate = self._certificate(settings, "read").get("certificate")
+        if certificate:
+            self._untrust(certificate)
+        self._certificate(settings, "remove")
+        with self._lock:
+            self._cached = None
+        return self.status(settings)
+
+    def _untrust(self, certificate: str) -> None:
+        der = ssl.PEM_cert_to_DER_cert(certificate)
+        fingerprint = hashlib.sha1(der, usedforsecurity=False).hexdigest().upper()
+        directory, paths = self._files({"authority": certificate})
+        with directory:
+            self.runner([SECURITY, "remove-trusted-cert", paths["authority"]])
+        self.runner(
+            [SECURITY, "delete-certificate", "-Z", fingerprint, self._login_keychain()],
+            timeout=20,
+        )

@@ -1,0 +1,266 @@
+# SPDX-FileCopyrightText: 2026 José Henrique
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+
+from tunnelboard.errors import TunnelBoardError
+from tunnelboard.unavailable_page import (
+    LEASE_TTL_SECONDS,
+    REASONS,
+    RENEW_INTERVAL_SECONDS,
+    UNAVAILABLE_RETRY_SECONDS,
+    UnavailablePagePublisher,
+    UnavailablePageTrust,
+    lease_document,
+    parked_reason,
+)
+
+
+CERTIFICATE = "-----BEGIN CERTIFICATE-----\nMIIBszCCAVmgAwIBAgIQ\n-----END CERTIFICATE-----\n"
+
+
+def observation(**values):
+    defaults = {
+        "status": "connected",
+        "killswitch_active": True,
+        "socks_reachable": True,
+        "identity": "ours",
+        "container_running": True,
+        "challenge": None,
+        "driver_message_code": None,
+    }
+    defaults.update(values)
+    return SimpleNamespace(**defaults)
+
+
+class ParkedReasonTestCase(unittest.TestCase):
+    def test_a_healthy_connection_is_never_parked(self):
+        self.assertIsNone(parked_reason("connected", observation(), True))
+
+    def test_every_unhealthy_state_has_a_closed_reason(self):
+        cases = [
+            ("stopped", observation(status="stopped", container_running=False, identity="missing"), True, "stopped"),
+            ("connecting", observation(status="connecting", killswitch_active=None), True, "starting"),
+            ("connected", observation(socks_reachable=False), True, "starting"),
+            ("auth_required", observation(status="auth_required", challenge={"method": "password"}), True, "credentials_required"),
+            ("auth_required", observation(status="auth_required", challenge={"method": "otp"}), True, "code_required"),
+            ("auth_required", observation(status="auth_required", challenge={"method": "saml"}), True, "browser_sign_in_required"),
+            ("auth_required", observation(status="auth_required", challenge={"method": "oidc"}), True, "browser_sign_in_required"),
+            ("auth_required", observation(status="auth_required", challenge={"method": "device"}), True, "device_authorization_required"),
+            ("auth_required", observation(status="auth_required", challenge={"method": "certificate"}), True, "certificate_confirmation_required"),
+            ("auth_required", observation(status="auth_required"), True, "sign_in_required"),
+            ("degraded", observation(status="degraded", driver_message_code="driver.state.reconnecting"), True, "reconnecting"),
+            ("degraded", observation(status="degraded"), True, "failed"),
+            ("failed", observation(status="failed"), True, "failed"),
+            ("connected", observation(identity="foreign_image"), True, "update_required"),
+            ("unknown", observation(status="unknown", identity="foreign_project"), True, "failed"),
+            ("connected", observation(), False, "runtime_unavailable"),
+        ]
+        for status, observed, runtime_ready, expected in cases:
+            with self.subTest(status=status, expected=expected):
+                reason = parked_reason(status, observed, runtime_ready)
+                self.assertEqual(reason, expected)
+                self.assertIn(reason, REASONS)
+
+
+class LeaseDocumentTestCase(unittest.TestCase):
+    def setUp(self):
+        self.clients = [
+            SimpleNamespace(name="customer-a", tag="vpn-customer-a"),
+            SimpleNamespace(name="customer-b", tag="vpn-customer-b"),
+        ]
+        self.statuses = {
+            "customer-a": SimpleNamespace(status="stopped"),
+            "customer-b": SimpleNamespace(status="connected"),
+        }
+        self.observations = {
+            "customer-a": observation(status="stopped", container_running=False),
+            "customer-b": observation(),
+        }
+
+    def test_only_unhealthy_connections_are_parked(self):
+        document = lease_document(
+            self.clients, self.statuses, self.observations,
+            runtime_ready=True, locale="pt-BR", https=True, enabled=True,
+        )
+        self.assertEqual(
+            document,
+            {
+                "ttl_seconds": LEASE_TTL_SECONDS,
+                "locale": "pt-BR",
+                "https": True,
+                "parked": {"vpn-customer-a": "stopped"},
+            },
+        )
+
+    def test_turning_the_page_off_parks_nothing(self):
+        document = lease_document(
+            self.clients, self.statuses, self.observations,
+            runtime_ready=True, locale="xx", https=True, enabled=False,
+        )
+        self.assertEqual(document["parked"], {})
+        self.assertFalse(document["https"])
+        self.assertEqual(document["locale"], "en")
+
+
+class FakeClient:
+    def __init__(self):
+        self.requests = []
+        self.error = None
+        self.responses = {}
+
+    def request(self, action, **payload):
+        self.requests.append((action, payload))
+        if self.error is not None:
+            raise self.error
+        response = self.responses.get((action, payload.get("operation")))
+        return response if response is not None else {"state": "listening", "parked": []}
+
+
+class Clock:
+    def __init__(self):
+        self.value = 100.0
+
+    def __call__(self):
+        return self.value
+
+
+class PublisherTestCase(unittest.TestCase):
+    def setUp(self):
+        self.client = FakeClient()
+        self.clock = Clock()
+        self.publisher = UnavailablePagePublisher(lambda _settings: self.client, clock=self.clock)
+        self.parked = {"ttl_seconds": 30, "locale": "en", "https": False, "parked": {"vpn-customer-a": "stopped"}}
+        self.empty = {**self.parked, "parked": {}}
+
+    def test_changes_are_sent_at_once_and_a_lease_is_renewed_before_it_lapses(self):
+        self.assertTrue(self.publisher.publish(None, self.parked))
+        self.assertFalse(self.publisher.publish(None, self.parked))
+        self.clock.value += RENEW_INTERVAL_SECONDS
+        self.assertTrue(self.publisher.publish(None, self.parked))
+        self.assertLess(RENEW_INTERVAL_SECONDS * 2, LEASE_TTL_SECONDS)
+        self.assertTrue(self.publisher.publish(None, self.empty))
+        self.assertEqual(
+            [payload["lease"] for _action, payload in self.client.requests],
+            [self.parked, self.parked, self.empty],
+        )
+
+    def test_an_empty_lease_known_to_the_service_is_left_to_lapse(self):
+        self.assertTrue(self.publisher.publish(None, self.empty))
+        self.clock.value += RENEW_INTERVAL_SECONDS * 3
+        self.assertFalse(self.publisher.publish(None, self.empty))
+
+    def test_a_missing_or_older_service_is_retried_later(self):
+        self.client.error = TunnelBoardError("unsupported_action: the routing service does not support this action")
+        self.assertFalse(self.publisher.publish(None, self.parked))
+        self.client.error = None
+        self.assertFalse(self.publisher.publish(None, self.parked))
+        self.clock.value += UNAVAILABLE_RETRY_SECONDS
+        self.assertTrue(self.publisher.publish(None, self.parked))
+        self.assertEqual(len(self.client.requests), 2)
+
+
+class RecordingRunner:
+    def __init__(self, returncodes=None):
+        self.calls = []
+        self.returncodes = returncodes or {}
+        self.files = {}
+
+    def __call__(self, arguments, **_options):
+        self.calls.append(list(arguments))
+        for value in arguments:
+            if str(value).endswith(".pem") and Path(value).exists():
+                self.files[Path(value).name] = Path(value).read_text(encoding="ascii")
+        verb = arguments[1]
+        stdout = '    "/Users/operator/Library/Keychains/login.keychain-db"\n' if verb == "login-keychain" else ""
+        return subprocess.CompletedProcess(arguments, self.returncodes.get(verb, 0), stdout, "")
+
+
+class TrustTestCase(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.client = FakeClient()
+        self.client.responses = {
+            ("unavailable-certificate", "read"): {"certificate": CERTIFICATE},
+            ("unavailable-certificate", "create"): {"certificate": CERTIFICATE},
+            ("unavailable-certificate", "remove"): {"certificate": None},
+            ("unavailable-certificate", "probe"): {
+                "certificate": CERTIFICATE,
+                "probe": CERTIFICATE,
+                "probe_name": "trust-check.tunnelboard.invalid",
+            },
+        }
+        self.clock = Clock()
+
+    def tearDown(self):
+        self.temporary.cleanup()
+
+    def trust(self, runner, system="Darwin"):
+        return UnavailablePageTrust(
+            lambda _settings: self.client,
+            system=system,
+            runner=runner,
+            clock=self.clock,
+            temporary_root=Path(self.temporary.name),
+        )
+
+    def test_trust_is_verified_by_the_operating_system_and_cached(self):
+        runner = RecordingRunner()
+        trust = self.trust(runner)
+        self.assertTrue(trust.trusted(None))
+        self.assertTrue(trust.trusted(None))
+        verify = [call for call in runner.calls if call[1] == "verify-cert"]
+        self.assertEqual(len(verify), 1)
+        self.assertEqual(verify[0][-6:], ["-p", "ssl", "-n", "trust-check.tunnelboard.invalid", "-L", "-q"])
+        self.assertNotIn("-r", verify[0], "verification must never supply its own anchor")
+        self.assertEqual(list(Path(self.temporary.name).iterdir()), [], "temporary files must be removed")
+
+    def test_an_untrusted_authority_is_reported(self):
+        trust = self.trust(RecordingRunner({"verify-cert": 1}))
+        self.assertEqual(trust.status(None), {"supported": True, "available": True, "installed": True, "trusted": False})
+
+    def test_install_trusts_for_ssl_in_the_login_keychain_only(self):
+        runner = RecordingRunner()
+        status = self.trust(runner).install(None)
+        add = next(call for call in runner.calls if call[1] == "add-trusted-cert")
+        self.assertEqual(
+            add[:8],
+            ["/usr/bin/security", "add-trusted-cert", "-r", "trustRoot", "-p", "ssl", "-k", "/Users/operator/Library/Keychains/login.keychain-db"],
+        )
+        self.assertNotIn("-d", add, "the admin trust domain is never used")
+        self.assertEqual(runner.files["authority.pem"], CERTIFICATE)
+        self.assertTrue(status["trusted"])
+
+    def test_a_cancelled_prompt_is_an_error(self):
+        with self.assertRaisesRegex(TunnelBoardError, "not trusted"):
+            self.trust(RecordingRunner({"add-trusted-cert": 1})).install(None)
+
+    def test_remove_untrusts_deletes_and_drops_the_authority(self):
+        runner = RecordingRunner()
+        trust = self.trust(runner)
+        trust.trusted(None)
+        self.client.responses[("unavailable-certificate", "read")] = {"certificate": CERTIFICATE}
+        trust.remove(None)
+        verbs = [call[1] for call in runner.calls]
+        self.assertIn("remove-trusted-cert", verbs)
+        delete = next(call for call in runner.calls if call[1] == "delete-certificate")
+        self.assertEqual(delete[2], "-Z")
+        self.assertRegex(delete[3], r"^[0-9A-F]{40}$")
+        self.assertIn(("unavailable-certificate", {"operation": "remove"}), self.client.requests)
+
+    def test_other_platforms_serve_http_only(self):
+        runner = RecordingRunner()
+        trust = self.trust(runner, system="Linux")
+        self.assertFalse(trust.trusted(None))
+        self.assertEqual(trust.status(None)["supported"], False)
+        with self.assertRaises(TunnelBoardError):
+            trust.install(None)
+        self.assertEqual(runner.calls, [])
+
+
+if __name__ == "__main__":
+    unittest.main()

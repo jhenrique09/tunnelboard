@@ -20,7 +20,7 @@ from tunnelboard.containers import ContainerObservation
 from tunnelboard.errors import TunnelBoardError
 from tunnelboard.operations import OperationExecutor, OperationStore
 from tunnelboard.prerequisites import CheckResult, PrerequisiteReport
-from tunnelboard.preferences import ApplicationPreferences
+from tunnelboard.preferences import ApplicationPreferences, PreferenceService
 from tunnelboard.runtime import RuntimeFailure, RuntimeUnavailableError
 
 
@@ -535,6 +535,77 @@ class TunnelBoardApplicationTestCase(unittest.TestCase):
                 second.join(2)
         self.assertEqual(published, ["first-observer", "second-observer"])
 
+    def test_the_unavailable_page_lease_follows_monitoring_and_the_preference(self):
+        class Client:
+            def __init__(self):
+                self.requests = []
+
+            def request(self, action, **payload):
+                self.requests.append((action, payload))
+                return {"state": "listening", "parked": ["vpn-alpha"]}
+
+        class Trust:
+            def trusted(self, _settings):
+                return True
+
+            def status(self, _settings):
+                return {"supported": True, "available": True, "installed": True, "trusted": True}
+
+        configuration = empty_configuration()
+        configuration["clients"] = [
+            {"name": "alpha", "index": 1, "driver": "openvpn", "config": "alpha.ovpn", "routes": []}
+        ]
+        self.config.write_text(json.dumps(configuration), encoding="utf-8")
+        client = Client()
+        autostart = SimpleNamespace(
+            enabled=lambda: False, reconcile=lambda: False, enable=lambda: None, disable=lambda: None
+        )
+        application = TunnelBoardApplication(
+            self.config,
+            operation_executor=self.executor,
+            preference_service=PreferenceService(self.root / "data/preferences.json", autostart),
+            unavailable_page_client_factory=lambda _settings: client,
+            unavailable_page_trust=Trust(),
+            service_probe_scheduler=SimpleNamespace(start=lambda: None, stop=lambda: None),
+        )
+        stopped = ContainerObservation("stopped", None, False, None, 0, driver="openvpn", identity="missing")
+        runtime = SimpleNamespace(ready=True)
+        with patch.object(
+            application.containers,
+            "inspect_all_with_runtime",
+            return_value=(runtime, {"alpha": stopped}),
+        ):
+            application.poll_connections()
+            self.assertEqual(client.requests, [], "no lease before the background services start")
+            application._background_services_started = True
+            application.poll_connections()
+            action, payload = client.requests[-1]
+            self.assertEqual(action, "unavailable-lease")
+            self.assertEqual(payload["lease"]["parked"], {"vpn-alpha": "stopped"})
+            self.assertTrue(payload["lease"]["https"])
+
+            application.update_application_preferences(
+                show_in_tray=True, start_at_login=False, locale="system", unavailable_page=False
+            )
+            application.poll_connections()
+            self.assertEqual(client.requests[-1][1]["lease"]["parked"], {})
+            self.assertFalse(client.requests[-1][1]["lease"]["https"])
+
+        info = application.unavailable_page_info()
+        self.assertEqual(info["enabled"], False)
+        self.assertEqual(info["service_state"], "listening")
+        self.assertEqual(info["parked"], ["alpha"])
+        self.assertTrue(info["https"]["trusted"])
+
+    def test_tests_never_reach_the_installed_routing_service(self):
+        application = TunnelBoardApplication(
+            self.config,
+            operation_executor=self.executor,
+            host_tun_provider_factory=lambda _settings: None,
+        )
+        self.assertIsNone(application.unavailable_page)
+        self.assertIsNone(application.unavailable_trust)
+
     def test_tray_activity_tracks_operations_and_pauses_for_sign_in(self):
         activity = []
         challenged = threading.Event()
@@ -725,7 +796,7 @@ class TunnelBoardApplicationTestCase(unittest.TestCase):
 
         self.assertEqual(
             application.application_preferences(),
-            {"show_in_tray": True, "start_at_login": False, "locale": "system"},
+            {"show_in_tray": True, "start_at_login": False, "locale": "system", "unavailable_page": True},
         )
         self.assertTrue(application.reconcile_autostart_at_startup())
         self.assertEqual(preferences.reconciled, 1)
@@ -735,11 +806,11 @@ class TunnelBoardApplicationTestCase(unittest.TestCase):
                 start_at_login=True,
                 locale="pt-BR",
             ),
-            {"show_in_tray": False, "start_at_login": True, "locale": "pt-BR"},
+            {"show_in_tray": False, "start_at_login": True, "locale": "pt-BR", "unavailable_page": True},
         )
         self.assertEqual(
             preference_updates,
-            [{"show_in_tray": False, "start_at_login": True, "locale": "pt-BR"}],
+            [{"show_in_tray": False, "start_at_login": True, "locale": "pt-BR", "unavailable_page": True}],
         )
 
     def test_status_revisions_wake_transport_waiters_without_busy_polling(self):

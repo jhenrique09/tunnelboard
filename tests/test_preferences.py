@@ -47,7 +47,7 @@ class PreferenceServiceTestCase(unittest.TestCase):
     def test_defaults_to_tray_enabled_and_login_start_disabled(self):
         self.assertEqual(
             self.service.read().to_dict(),
-            {"show_in_tray": True, "start_at_login": False, "locale": "system"},
+            {"show_in_tray": True, "start_at_login": False, "locale": "system", "unavailable_page": True},
         )
 
     def test_update_persists_app_owned_value_and_delegates_login_start(self):
@@ -55,12 +55,12 @@ class PreferenceServiceTestCase(unittest.TestCase):
 
         self.assertEqual(
             result.to_dict(),
-            {"show_in_tray": False, "start_at_login": True, "locale": "system"},
+            {"show_in_tray": False, "start_at_login": True, "locale": "system", "unavailable_page": True},
         )
         self.assertEqual(self.autostart.calls, ["enable"])
         self.assertEqual(
             json.loads(self.path.read_text(encoding="utf-8")),
-            {"show_in_tray": False, "start_at_login": True, "locale": "system"},
+            {"show_in_tray": False, "start_at_login": True, "locale": "system", "unavailable_page": True},
         )
         if os.name != "nt":
             self.assertEqual(self.path.stat().st_mode & 0o777, 0o600)
@@ -68,7 +68,7 @@ class PreferenceServiceTestCase(unittest.TestCase):
         disabled = self.service.update(show_in_tray=True, start_at_login=False)
         self.assertEqual(
             disabled.to_dict(),
-            {"show_in_tray": True, "start_at_login": False, "locale": "system"},
+            {"show_in_tray": True, "start_at_login": False, "locale": "system", "unavailable_page": True},
         )
         self.assertEqual(self.autostart.calls, ["enable", "disable"])
 
@@ -94,7 +94,7 @@ class PreferenceServiceTestCase(unittest.TestCase):
         self.assertEqual(self.autostart.calls, ["reconcile"])
         self.assertEqual(
             json.loads(self.path.read_text(encoding="utf-8")),
-            {"show_in_tray": False, "start_at_login": True, "locale": "system"},
+            {"show_in_tray": False, "start_at_login": True, "locale": "system", "unavailable_page": True},
         )
 
     def test_locale_allowlist_is_persisted_and_applies_immediately(self):
@@ -139,3 +139,45 @@ class PreferenceServiceTestCase(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class UnavailablePagePreferenceTestCase(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.path = Path(self.temporary.name) / "data/preferences.json"
+        self.service = PreferenceService(self.path, FakeAutostart())
+
+    def tearDown(self):
+        self.temporary.cleanup()
+
+    def test_the_page_is_on_by_default_and_survives_other_updates(self):
+        self.assertTrue(self.service.read().unavailable_page)
+        self.service.update(show_in_tray=True, start_at_login=False, unavailable_page=False)
+        self.assertFalse(self.service.read().unavailable_page)
+        # An update that does not mention the page keeps the operator's choice.
+        self.service.update(show_in_tray=False, start_at_login=False, locale="pt-BR")
+        self.assertFalse(self.service.read().unavailable_page)
+        self.assertEqual(
+            json.loads(self.path.read_text(encoding="utf-8"))["unavailable_page"], False
+        )
+
+    def test_a_document_written_before_the_page_reads_as_enabled(self):
+        self.path.parent.mkdir(parents=True)
+        self.path.write_text(
+            '{"show_in_tray": true, "start_at_login": false, "locale": "en"}',
+            encoding="utf-8",
+        )
+        self.assertTrue(self.service.read().unavailable_page)
+
+    def test_an_invalid_page_value_is_rejected(self):
+        self.path.parent.mkdir(parents=True)
+        self.path.write_text(
+            '{"show_in_tray": true, "start_at_login": false, "locale": "en", "unavailable_page": "yes"}',
+            encoding="utf-8",
+        )
+        with self.assertRaises(TunnelBoardError):
+            self.service.read()
+        with self.assertRaises(TunnelBoardError):
+            PreferenceService(Path(self.temporary.name) / "other.json", FakeAutostart()).update(
+                show_in_tray=True, start_at_login=False, unavailable_page="yes"
+            )
