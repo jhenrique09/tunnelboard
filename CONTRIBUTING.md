@@ -133,8 +133,14 @@ Desktop packaging changes additionally need the focused bundle tests and, on a
 supported native host, an unsigned build:
 
 ```bash
+python scripts/install-locked-build-environment.py
 python scripts/build-desktop.py --unsigned
 ```
+
+The build runs only in the hash-locked environment from
+`packaging/requirements/desktop-build.lock`. When you change a pin in the `desktop`
+or `packaging` extras, regenerate the lock with `python scripts/lock-desktop-build.py`
+(requires uv) in the same commit.
 
 Do not use a target override to simulate a cross-build.
 

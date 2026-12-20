@@ -6,7 +6,7 @@ set -euo pipefail
 : "${DRIVER_IMAGES_DIR:?DRIVER_IMAGES_DIR is required}"
 
 python3 -m venv .venv
-.venv/bin/python -m pip install -e ".[desktop,packaging]"
+.venv/bin/python scripts/install-locked-build-environment.py
 npm --prefix web ci
 .venv/bin/python -c \
   "import os; from tunnelboard.desktop_packaging import DesktopTarget; actual = DesktopTarget.detect().name; print(actual); assert actual == os.environ['HOST_TARGET']"

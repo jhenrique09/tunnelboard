@@ -1,0 +1,7 @@
+# Inputs to desktop-build.lock besides the `desktop` and `packaging` extras of
+# pyproject.toml: the build backends that the locked install uses without build
+# isolation. setuptools builds the project, and with setuptools-scm it builds
+# pywebview from its pinned commit. Regenerate the lock with
+# `python scripts/lock-desktop-build.py`.
+setuptools>=84.2.1,<85
+setuptools-scm[toml]

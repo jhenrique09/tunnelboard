@@ -517,7 +517,7 @@ Load command 9
                 self.assertIn("glibc-langpack-en", rpm_job)
                 self.assertIn("python3 -m venv .venv", rpm_job)
                 self.assertIn(
-                    '.venv/bin/python -m pip install -e ".[desktop,packaging]"',
+                    ".venv/bin/python scripts/install-locked-build-environment.py",
                     rpm_job,
                 )
                 self.assertIn(

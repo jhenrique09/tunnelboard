@@ -490,6 +490,18 @@ at the repository root. Repeated local unsigned builds replace matching artifact
 from the previous run. Release automation passes the numbered release explicitly
 through `--version`; use that option or `--output-dir` to override the local defaults.
 
+Desktop artifacts are built only from the hash-locked environment in
+`packaging/requirements/desktop-build.lock`, which pins every distribution of the
+`desktop` and `packaging` extras, including transitive ones and the build backends,
+by version and SHA-256 for every desktop target. Install it with
+`python scripts/install-locked-build-environment.py` in the interpreter that builds;
+`build-desktop.py` refuses to run when the environment differs. pywebview, whose
+pinned git commit cannot carry a hash, and the project itself are installed without
+dependencies and without build isolation. Development installs and validation jobs
+keep `pip install -e`. After changing a pin in those extras, regenerate the lock
+with `python scripts/lock-desktop-build.py`, which needs
+[uv](https://docs.astral.sh/uv/).
+
 ## Continuous integration
 
 GitHub Actions and GitLab CI are independent, additive CI providers. GitHub keeps

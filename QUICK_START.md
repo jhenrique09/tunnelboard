@@ -369,11 +369,11 @@ accepts only these host/target combinations:
 | macOS 26 arm64 | `macos-arm64` | branded drag-to-Applications DMG |
 | macOS 26 x86_64 | `macos-x86_64` | branded drag-to-Applications DMG |
 
-Install the packaging group, keep Docker, OrbStack, or validated Podman running, and
-perform an unsigned local build:
+Install the hash-locked build environment, keep Docker, OrbStack, or validated
+Podman running, and perform an unsigned local build:
 
 ```bash
-.venv/bin/python -m pip install -e '.[desktop,packaging]'
+.venv/bin/python scripts/install-locked-build-environment.py
 npm --prefix web ci
 .venv/bin/python scripts/build-desktop.py \
   --version 1.0 \

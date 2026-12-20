@@ -1539,6 +1539,10 @@ def build_desktop_release(
     if VERSION_RE.fullmatch(version) is None:
         raise TunnelBoardError("desktop release version is invalid")
     checkout = root.resolve()
+    # Artifacts are built only from the hash-locked environment (decision D5).
+    from .build_lock import verify_locked_environment
+
+    verify_locked_environment(checkout)
     output = output_directory.resolve()
     output.mkdir(parents=True, exist_ok=True)
     artifact_name = f"tunnelboard-{version}-{selected_target.name}{selected_target.extension}"
