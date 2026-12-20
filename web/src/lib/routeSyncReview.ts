@@ -7,7 +7,8 @@ import type {
   RouteSyncRow,
   RouteSyncSaveRequest,
   RouteSyncSummary,
-  RouteValue
+  RouteValue,
+  VpnSummary
 } from '#lib/api/types.ts';
 import { formatNumber, formatPlural, t } from '#lib/i18n.ts';
 
@@ -229,6 +230,15 @@ export function savePayload(review: RouteSyncReview, choices: ReviewChoices): Ro
 
 export function isStaleReview(reason: unknown): boolean {
   return reason instanceof ApiError && reason.body.code === 'error.route_sync_stale';
+}
+
+/**
+ * A new connection without network routes ends the wizard on its VPN networks
+ * instead of at "connected"; one that already routes networks goes straight to
+ * resource setup.
+ */
+export function offersNetworkImport(vpn: Pick<VpnSummary, 'routes'>): boolean {
+  return !vpn.routes.some((route) => route.kind === 'network' || route.kind === 'ip');
 }
 
 /** What the review shows instead of rows, or `review` when it lists them. */

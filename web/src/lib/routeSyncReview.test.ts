@@ -14,6 +14,7 @@ import {
   isStaleReview,
   mergeChoices,
   offerStage,
+  offersNetworkImport,
   reviewSections,
   reviewSummaryLine,
   savePayload,
@@ -24,7 +25,7 @@ import {
 
 const fingerprint = 'f'.repeat(64);
 
-export function summary(overrides: Partial<RouteSyncSummary> = {}): RouteSyncSummary {
+function summary(overrides: Partial<RouteSyncSummary> = {}): RouteSyncSummary {
   return {
     status: 'changes_available', severity: 'info', mode: 'notify', live: true, image_supported: true,
     checked_at: '2026-12-20T12:00:00Z', reviewed_at: null, changing: false, full_tunnel: false,
@@ -218,5 +219,26 @@ describe('offer stage', () => {
     expect(offerStage(summary({ status: 'in_sync', empty_offer: true }), 0, true)).toBe('empty');
     expect(offerStage(summary({ status: 'unavailable', image_supported: false }), 0, true)).toBe('unsupported');
     expect(offerStage(summary({ status: 'first_sync' }), 0, true)).toBe('review');
+  });
+});
+
+describe('wizard networks step', () => {
+  it('ends the wizard on VPN networks only for a connection without network routes', () => {
+    expect(offersNetworkImport({ routes: [] })).toBe(true);
+    expect(offersNetworkImport({ routes: [{ kind: 'domain', value: 'intranet.example.com' }] })).toBe(true);
+    expect(offersNetworkImport({ routes: [{ kind: 'network', value: '10.20.0.0/16' }] })).toBe(false);
+    expect(offersNetworkImport({ routes: [{ kind: 'ip', value: '10.30.0.8/32' }] })).toBe(false);
+  });
+
+  it('shows the waiting state while settling, then check later, and never lists rows meanwhile', () => {
+    const settling = summary({ status: 'settling' });
+    const stages = [0, 10_000, 29_999, 30_000, 45_000].map((elapsed) => offerStage(settling, elapsed, true));
+
+    expect(stages).toEqual(['waiting', 'waiting', 'waiting', 'timed_out', 'timed_out']);
+  });
+
+  it('links a full tunnel and an empty offer to resource setup instead of a review', () => {
+    expect(offerStage(summary({ status: 'full_tunnel', full_tunnel: true, empty_offer: false }), 31_000, true)).toBe('full_tunnel');
+    expect(offerStage(summary({ status: 'in_sync', empty_offer: true }), 31_000, true)).toBe('empty');
   });
 });

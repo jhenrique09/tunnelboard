@@ -208,6 +208,10 @@
     resumeVpn={dialogs.resourceSetupVpn}
     onclose={() => dialogs.closeWizard()}
     oncreated={handlers.vpnCreated}
+    onapplyroutes={(review) => {
+      dialogs.closeWizard();
+      handlers.applyReviewedRoutes(false, review);
+    }}
   />
 {/if}
 

@@ -4,7 +4,7 @@
 
   import { onDestroy } from 'svelte';
   import { TunnelBoardClient } from '#lib/api/client.ts';
-  import type { AuthChallenge, AuthMethod, DriverInfo, OperationRecord, VpnSummary } from '#lib/api/types.ts';
+  import type { AuthChallenge, AuthMethod, DriverInfo, OperationRecord, RouteChangeReview, VpnSummary } from '#lib/api/types.ts';
   import { userFacingError } from '#lib/userError.ts';
   import { formatList, formatMessage, formatNumber, t } from '#lib/i18n.ts';
   import {
@@ -18,6 +18,8 @@
   import AuthChallengeDialog from './AuthChallengeDialog.svelte';
   import ComposeLogsDialog from './ComposeLogsDialog.svelte';
   import ResourceSetupDialog from './ResourceSetupDialog.svelte';
+  import RouteSyncReview from './RouteSyncReview.svelte';
+  import { offersNetworkImport } from '#lib/routeSyncReview.ts';
   import { dialogFocus } from '#lib/dialogFocus.ts';
 
   let {
@@ -25,12 +27,15 @@
     drivers = [],
     onclose,
     oncreated,
+    onapplyroutes,
     resumeVpn = null
   }: {
     client: TunnelBoardClient;
     drivers?: DriverInfo[];
     onclose: () => void;
     oncreated: (name: string) => void | Promise<void>;
+    /** "Apply now" after the networks the VPN offers were saved. */
+    onapplyroutes?: (review: RouteChangeReview) => void;
     resumeVpn?: VpnSummary | null;
   } = $props();
 
@@ -64,6 +69,9 @@
   let persisted = $state<boolean | null>(false);
   let active = true;
   let resourceVpn = $state<VpnSummary | null>(null);
+  // The final step for a new connection without network routes: the networks the
+  // VPN offers, before resource setup.
+  let networksVpn = $state<VpnSummary | null>(null);
   let resumeInitialized = false;
   $effect(() => {
     if (!resumeInitialized) {
@@ -202,7 +210,9 @@
         password = '';
         challenge = null;
         await oncreated(name);
-        resourceVpn = (await client.vpns()).find((item) => item.id === name) ?? null;
+        const created = (await client.vpns()).find((item) => item.id === name) ?? null;
+        if (created && offersNetworkImport(created)) networksVpn = created;
+        else resourceVpn = created;
         return;
       }
       if (operation.status === 'failed') {
@@ -267,6 +277,17 @@
     }
   }
 
+  async function continueToResourceSetup() {
+    const current = networksVpn;
+    if (!current) return;
+    try {
+      resourceVpn = (await client.vpns()).find((item) => item.id === current.id) ?? current;
+    } catch {
+      resourceVpn = current;
+    }
+    networksVpn = null;
+  }
+
   function returnToConfiguration() {
     operation = null;
     error = '';
@@ -280,6 +301,29 @@
     await oncreated(resourceVpn!.id);
     resourceVpn = (await client.vpns()).find((item) => item.id === resourceVpn!.id) ?? resourceVpn;
   }} />
+{:else if networksVpn}
+<div class="scrim" role="presentation">
+  <div class="wizard" role="dialog" {@attach dialogFocus} aria-modal="true" aria-labelledby="wizard-title">
+    <div class="progress" aria-hidden="true"><span style:width="100%"></span></div>
+    <header>
+      <p class="step-label">{t('wizard_networks_step')}</p>
+      <h2 id="wizard-title">{t('route_sync_title')}</h2>
+      <p class="step-description">{t('wizard_networks_description')}</p>
+    </header>
+    <section>
+      <RouteSyncReview
+        {client}
+        connection={networksVpn.id}
+        embedded
+        waitForOffer
+        onclose={() => void continueToResourceSetup()}
+        onsaved={() => oncreated(name)}
+        onapply={onapplyroutes}
+        onresourcesetup={() => void continueToResourceSetup()}
+      />
+    </section>
+  </div>
+</div>
 {:else}
 <div class="scrim" role="presentation">
   <div class="wizard" role="dialog" {@attach dialogFocus} aria-modal="true" aria-labelledby="wizard-title">

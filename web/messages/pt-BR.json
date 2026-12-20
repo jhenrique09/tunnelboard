@@ -1103,5 +1103,7 @@
   "route_sync_apply_now": "Aplicar agora",
   "route_sync_apply_now_one": "Aplicar agora (reconecta 1 conexão ativa)",
   "route_sync_apply_now_other": "Aplicar agora (reconecta {count} conexões ativas)",
-  "route_sync_later": "Depois"
+  "route_sync_later": "Depois",
+  "wizard_networks_step": "Conectada",
+  "wizard_networks_description": "Escolha quais redes oferecidas pela VPN serão roteadas por esta conexão. Você pode alterá-las depois nos detalhes da conexão."
 }
