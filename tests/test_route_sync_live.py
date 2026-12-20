@@ -34,6 +34,11 @@ from ipaddress import ip_network
 from pathlib import Path
 
 LIVE_VARIABLE = "TUNNELBOARD_LIVE_ROUTE_SYNC_CONNECTIONS"
+# Optional private directory: before each start the run writes ``ready-<n>`` and
+# waits for ``go-<n>`` (n counts from 1), so an operator approving a keychain
+# prompt knows which start it belongs to. Names never appear in the files.
+HANDSHAKE_VARIABLE = "TUNNELBOARD_LIVE_ROUTE_SYNC_HANDSHAKE_DIR"
+HANDSHAKE_TIMEOUT_SECONDS = 300.0
 READY_TIMEOUT_SECONDS = 180.0
 CHALLENGE_GRACE_SECONDS = 20.0
 POLL_SECONDS = 2.0
@@ -118,6 +123,7 @@ class RouteSyncLiveTest(unittest.TestCase):
                 "the desktop application is running; quit it before the live run"
             )
         self.activations = 0
+        self.saved_vpn: dict[str, list[str]] = {}
         self.report: dict[str, object] = {"connections": {}}
 
     # Small helpers -------------------------------------------------------
@@ -190,6 +196,19 @@ class RouteSyncLiveTest(unittest.TestCase):
             submitted, None, time.monotonic() + READY_TIMEOUT_SECONDS
         )
         return record
+
+    def _handshake(self) -> None:
+        directory = os.environ.get(HANDSHAKE_VARIABLE)
+        if not directory:
+            return
+        self.starts = getattr(self, "starts", 0) + 1
+        root = Path(directory)
+        (root / f"ready-{self.starts}").touch(mode=0o600)
+        limit = time.monotonic() + HANDSHAKE_TIMEOUT_SECONDS
+        while not (root / f"go-{self.starts}").exists():
+            if time.monotonic() > limit:
+                break
+            time.sleep(0.5)
 
     # Images -----------------------------------------------------------------
 
@@ -295,7 +314,9 @@ class RouteSyncLiveTest(unittest.TestCase):
         original_revision = self._revision()
         original_states = self._states()
         original_document = self._document()
-        routing_active = self.app.host_tun_provider_info().get("state") == "ready"
+        provider_state = self.app.host_tun_provider_info().get("state")
+        routing_active = provider_state == "ready"
+        self.report["routing_provider_state_at_start"] = provider_state
         self.report["backup_verified"] = True
         self.report["routing_active_at_start"] = routing_active
         self.report["running_at_start"] = sum(original_states.values())
@@ -350,6 +371,9 @@ class RouteSyncLiveTest(unittest.TestCase):
                     return []
                 result["recreated_on_new_image"] = True
             if not self._states().get(name):
+                self._handshake()
+                started = time.monotonic()
+                deadline = started + READY_TIMEOUT_SECONDS
                 record = self._wait_operation(
                     self.app.lifecycle(name, "start"), name, deadline
                 )
@@ -427,8 +451,12 @@ class RouteSyncLiveTest(unittest.TestCase):
             self.assertEqual(
                 set(self.app.route_apply.pending_clients(self.app.config_path)), pending
             )
-            for network in new:
-                self.app.route_origin_set(name, network, "vpn", self._revision())
+            # "Make all routes manual" is global: hand every route this run saved,
+            # for any connection, back to the VPN.
+            self.saved_vpn[name] = list(new)
+            for owner, networks in self.saved_vpn.items():
+                for network in networks:
+                    self.app.route_origin_set(owner, network, "vpn", self._revision())
             self.assertEqual(self._generated_digest(), digest)
             result["origin_transitions_without_pending"] = True
         else:
