@@ -9,6 +9,13 @@ function info(https: UnavailablePageInfo['https']): UnavailablePageInfo {
   return { enabled: true, address: '127.0.0.1:9091', service_state: 'listening', https };
 }
 
+function outdatedServiceInfo(): UnavailablePageInfo {
+  return {
+    ...info({ supported: true, available: false, installed: false, trusted: false }),
+    service_state: 'outdated'
+  };
+}
+
 describe('unavailable page certificate settings', () => {
   it('reports a failed read instead of checking forever, with a retry', () => {
     expect(unavailablePageCertificateView(null, 'failed', false)).toEqual({
@@ -28,6 +35,21 @@ describe('unavailable page certificate settings', () => {
       .toBe('settings_unavailable_page_https_service_outdated');
     expect(unavailablePageCertificateView(
       info({ supported: true, available: false, reason: 'service_outdated', installed: false, trusted: false }),
+      'ready',
+      false
+    ).message).toBe('settings_unavailable_page_https_service_outdated');
+    expect(unavailablePageCertificateView(
+      info({ supported: true, available: false, reason: 'service_unavailable', installed: false, trusted: false }),
+      'ready',
+      false
+    ).message).toBe('settings_unavailable_page_https_service');
+    expect(unavailablePageCertificateView(
+      info({ supported: true, available: false, service_outdated: true, installed: false, trusted: false }),
+      'ready',
+      false
+    ).message).toBe('settings_unavailable_page_https_service_outdated');
+    expect(unavailablePageCertificateView(
+      outdatedServiceInfo(),
       'ready',
       false
     ).message).toBe('settings_unavailable_page_https_service_outdated');

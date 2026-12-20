@@ -378,9 +378,15 @@ class TrustTestCase(unittest.TestCase):
         self.client.error = RoutingServiceRequestError(
             "unsupported_action", "the routing service does not support this action"
         )
-        self.assertTrue(trust.status(self.settings)["service_outdated"])
+        outdated = trust.status(self.settings)
+        self.assertFalse(outdated["available"])
+        self.assertEqual(outdated["reason"], "service_outdated")
+        self.assertTrue(outdated["service_outdated"])
         self.client.error = TunnelBoardError("the routing service is not available")
-        self.assertFalse(trust.status(self.settings)["service_outdated"])
+        missing = trust.status(self.settings)
+        self.assertFalse(missing["available"])
+        self.assertEqual(missing["reason"], "service_unavailable")
+        self.assertFalse(missing["service_outdated"])
 
     def test_an_untrusted_authority_is_reported(self):
         trust = self.trust(RecordingRunner({"verify-cert": 1}))

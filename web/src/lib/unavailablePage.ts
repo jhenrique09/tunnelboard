@@ -31,7 +31,12 @@ export function unavailablePageCertificateView(
   const https = info.https;
   if (!https.supported) return { message: 'settings_unavailable_page_https_unsupported', actions: [] };
   if (https.available === false) {
-    return https.reason === 'service_outdated' || routingServiceOutdated
+    const outdated =
+      https.reason === 'service_outdated' ||
+      https.service_outdated === true ||
+      info.service_state === 'outdated' ||
+      routingServiceOutdated;
+    return outdated
       ? { message: 'settings_unavailable_page_https_service_outdated', actions: [] }
       : { message: 'settings_unavailable_page_https_service', actions: [] };
   }

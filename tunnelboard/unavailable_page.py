@@ -694,14 +694,17 @@ class UnavailablePageTrust:
         try:
             installed = self._certificate(settings, "read").get("certificate") is not None
         except TunnelBoardError as error:
+            outdated = getattr(error, "code", None) == "unsupported_action"
             return {
                 "supported": True,
                 "installed": False,
                 "trusted": False,
                 "available": False,
                 # Lets the interface ask for a service update rather than for
-                # routing to be set up.
-                "service_outdated": getattr(error, "code", None) == "unsupported_action",
+                # routing to be set up. `service_outdated` is kept for clients
+                # that predate `reason`.
+                "reason": "service_outdated" if outdated else "service_unavailable",
+                "service_outdated": outdated,
             }
         return {
             "supported": True,

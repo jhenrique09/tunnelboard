@@ -67,7 +67,7 @@ export interface ApplicationPreferences {
 export interface UnavailablePageInfo {
   enabled: boolean;
   address: string;
-  service_state: 'listening' | 'inactive' | 'failed' | 'unavailable';
+  service_state: 'listening' | 'inactive' | 'failed' | 'unavailable' | 'outdated';
   parked?: string[];
   https: {
     supported: boolean;
@@ -78,6 +78,8 @@ export interface UnavailablePageInfo {
      * (`service_outdated`). Absent from backends that predate it.
      */
     reason?: 'service_unavailable' | 'service_outdated';
+    /** Older spelling of `reason === 'service_outdated'`; kept by the backend. */
+    service_outdated?: boolean;
     installed: boolean;
     trusted: boolean;
   };
