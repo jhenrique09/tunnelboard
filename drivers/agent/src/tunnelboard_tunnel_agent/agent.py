@@ -17,6 +17,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import ipaddress
+import itertools
 import socket
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
@@ -26,7 +27,7 @@ from tunnelboard_tunnel_contract import (
     COMMAND_ROUTES,
     CONTAINER_SOCKS_PORT,
     CONTRACT_VERSION,
-    MAX_INFRASTRUCTURE_NETWORKS,
+    MAX_OFFERED_NETWORKS,
     Challenge,
     ChallengeResponse,
     ContractError,
@@ -68,6 +69,9 @@ STARTUP_TIMEOUT = 180.0
 PLUGIN_STOP_TIMEOUT = 25.0
 OPERATOR_FAILURE_GRACE = 5.0
 MAX_DYNAMIC_ENDPOINTS = 64
+# A sanity bound on what a plugin may declare as infrastructure. Matching uses the
+# whole declaration; only the reported list is cut to the contract's limit.
+MAX_DECLARED_INFRASTRUCTURE = 4 * MAX_OFFERED_NETWORKS
 # These failures cannot improve by replaying the same immutable container config or
 # rejected operator input. Exit cleanly so Compose's bounded on-failure policy does
 # not reopen the same prompt; an explicit start after correction is the retry.
@@ -160,6 +164,12 @@ class DriverAgent:
             clock=lambda: self._clock().time()
         )
         self._infrastructure_hook_failed = False
+        # The plugin's last successful declaration. A failing hook reuses it, so
+        # infrastructure never turns into an offer because a status read failed.
+        self._last_infrastructure: tuple[
+            ipaddress.IPv4Network | ipaddress.IPv6Network, ...
+        ] | None = None
+        self._offered_routes_failed = False
 
     # ------------------------------------------------------------------ logging
 
@@ -513,41 +523,77 @@ class DriverAgent:
         )
 
     def _refresh_offered_routes(self) -> None:
-        """Read the tunnel's routes once per cycle. Network values are never logged."""
+        """Read the tunnel's routes once per cycle. Network values are never logged.
+
+        The offer is diagnostics for the host, never part of the tunnel's health,
+        so any failure here withdraws the offer and leaves the tunnel alone.
+        """
+        try:
+            self._read_offered_routes()
+        except Exception:  # noqa: BLE001 - an offer failure must not end a healthy tunnel
+            self.offered_routes.mark_unavailable()
+            if not self._offered_routes_failed:
+                self._offered_routes_failed = True
+                self._log("the offered networks could not be read")
+            return
+        self._offered_routes_failed = False
+
+    def _read_offered_routes(self) -> None:
         running = self._state not in {
             TunnelState.STOPPED,
             TunnelState.STOPPING,
             TunnelState.FAILED,
         }
+        if not running:
+            self._last_infrastructure = None
         healthy = (
             self._state is TunnelState.CONNECTED
             and self.firewall.installed
             and self.proxy.listening
         )
+        infrastructure: tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...] = ()
+        if healthy:
+            declared = self._infrastructure_networks()
+            if declared is None:
+                # The hook has never answered: classifying now could offer the
+                # driver's own control plane, so the offer keeps settling.
+                healthy = False
+            else:
+                infrastructure = declared
         self.offered_routes.update(
             interface=self._tunnel_interface,
             healthy=healthy,
             running=running,
-            infrastructure=self._infrastructure_networks() if healthy else (),
+            infrastructure=infrastructure,
         )
 
     def _infrastructure_networks(
         self,
-    ) -> tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...]:
-        """The plugin's exact-match infrastructure, bounded and type-checked."""
+    ) -> tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...] | None:
+        """The plugin's exact-match infrastructure, type-checked.
+
+        On a hook failure this is the last successful declaration, or None when
+        there was none. The declaration is bounded only as a sanity limit; the
+        reported list is bounded after matching, by the classification.
+        """
         try:
-            declared = tuple(self.plugin.infrastructure_networks())
+            declared = tuple(
+                itertools.islice(
+                    self.plugin.infrastructure_networks(), MAX_DECLARED_INFRASTRUCTURE
+                )
+            )
         except Exception:  # noqa: BLE001 - a broken hook only loses diagnostics
             if not self._infrastructure_hook_failed:
                 self._infrastructure_hook_failed = True
                 self._log("the driver could not name its infrastructure networks")
-            return ()
+            return self._last_infrastructure
         self._infrastructure_hook_failed = False
-        return tuple(
+        self._last_infrastructure = tuple(
             network
             for network in declared
             if isinstance(network, (ipaddress.IPv4Network, ipaddress.IPv6Network))
-        )[:MAX_INFRASTRUCTURE_NETWORKS]
+        )
+        return self._last_infrastructure
 
     async def _sync_transport_endpoints(
         self, dynamic: tuple[Endpoint, ...]

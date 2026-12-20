@@ -86,6 +86,7 @@ from tunnelboard_tunnel_agent.dns_hook import (  # noqa: E402
 )
 from tunnelboard_tunnel_agent.supervise import SupervisedProcess  # noqa: E402
 from tunnelboard_tunnel_contract import (  # noqa: E402
+    MAX_INFRASTRUCTURE_NETWORKS,
     AuthMethod,
     Challenge,
     ChallengeResponse,
@@ -1734,7 +1735,31 @@ class OfferedRoutesAgentTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(routes["infrastructure"], ["100.96.128.0/24"])
         self.assertEqual(routes["networks"], ["10.20.0.0/16"])
 
-    async def test_a_failing_hook_loses_diagnostics_not_the_tunnel(self):
+    async def test_a_failing_hook_reuses_the_last_declaration(self):
+        agent = self.build()
+        answers: list = [(ipaddress.ip_network("100.96.128.0/24"),)]
+
+        def hook():
+            if not answers:
+                raise RuntimeError("status unavailable")
+            return answers.pop()
+
+        self.plugin.infrastructure_networks = hook  # type: ignore[method-assign]
+        await self.connect(agent)
+        self.now = 10.0
+        agent._refresh_offered_routes()
+        self.now = 11.0
+        agent._refresh_offered_routes()
+        self.assertTrue(agent.observation().healthy)
+        self.assertEqual(agent.observation().offered_routes.state.value, "ready")
+        routes = (await agent._handle_control({"command": "routes"}))["routes"]
+        # The infrastructure never becomes an offer because the hook failed.
+        self.assertEqual(routes["networks"], ["10.20.0.0/16"])
+        self.assertEqual(routes["covered"], ["10.20.5.0/24"])
+        self.assertEqual(routes["infrastructure"], ["100.96.128.0/24"])
+        self.assertEqual(sum("infrastructure" in line for line in self.logs), 1)
+
+    async def test_a_hook_that_never_answered_keeps_the_offer_settling(self):
         agent = self.build()
 
         def broken():
@@ -1745,10 +1770,49 @@ class OfferedRoutesAgentTest(unittest.IsolatedAsyncioTestCase):
         self.now = 10.0
         agent._refresh_offered_routes()
         self.assertTrue(agent.observation().healthy)
-        self.assertEqual(agent.observation().offered_routes.state.value, "ready")
-        self.assertEqual(
-            sum("infrastructure" in line for line in self.logs), 1
+        self.assertEqual(agent.observation().offered_routes.state.value, "settling")
+        routes = (await agent._handle_control({"command": "routes"}))["routes"]
+        self.assertEqual(routes["networks"], [])
+
+    async def test_matching_uses_the_whole_declaration(self):
+        agent = self.build()
+        filler = tuple(
+            ipaddress.ip_network(f"172.16.{n}.0/24")
+            for n in range(MAX_INFRASTRUCTURE_NETWORKS + 10)
         )
+        self.plugin.infrastructure_networks = lambda: (  # type: ignore[method-assign]
+            *filler,
+            ipaddress.ip_network("100.96.128.0/24"),
+        )
+        await self.connect(agent)
+        self.now = 10.0
+        agent._refresh_offered_routes()
+        routes = (await agent._handle_control({"command": "routes"}))["routes"]
+        self.assertEqual(routes["infrastructure"], ["100.96.128.0/24"])
+        self.assertEqual(routes["networks"], ["10.20.0.0/16"])
+
+    async def test_an_unexpected_read_failure_withdraws_the_offer_only(self):
+        agent = self.build()
+        await self.connect(agent)
+        self.now = 10.0
+        agent._refresh_offered_routes()
+        self.assertEqual(agent.observation().offered_routes.state.value, "ready")
+
+        def broken(_interface):
+            raise ValueError("10.20.0.0/16 is unreadable")
+
+        self.monitor._read_routes = broken
+        agent._refresh_offered_routes()
+        agent._refresh_offered_routes()
+        observation = agent.observation()
+        self.assertTrue(observation.healthy)
+        self.assertEqual(observation.state, TunnelState.CONNECTED)
+        self.assertEqual(observation.offered_routes.state.value, "unavailable")
+        self.assertEqual(
+            [line for line in self.logs if "offered networks" in line],
+            ["[fake-vpn] the offered networks could not be read"],
+        )
+        self.assertFalse([line for line in self.logs if "10.20" in line])
 
     async def test_losing_the_tunnel_or_stopping_withdraws_the_offer(self):
         agent = self.build()

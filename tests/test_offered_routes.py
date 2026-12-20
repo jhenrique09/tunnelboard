@@ -33,6 +33,7 @@ from tunnelboard_tunnel_agent.offered_routes import (  # noqa: E402
     parse_if_inet6,
     parse_ipv4_routes,
     parse_ipv6_routes,
+    read_interface_addresses,
     read_interface_routes,
 )
 from tunnelboard_tunnel_contract import (  # noqa: E402
@@ -205,6 +206,14 @@ class ParsingTest(unittest.TestCase):
         self.addCleanup(fixture.close)
         for name in ("", "../tun0", "tun0 x", "a" * 16):
             self.assertEqual(read_interface_routes(name, fixture.root), ())
+
+    def test_a_non_ascii_interface_name_is_refused_before_any_ioctl(self):
+        fixture = ProcFixture()
+        self.addCleanup(fixture.close)
+        for name in ("t\u00fcn0", "tun\x000"):
+            self.assertEqual(
+                read_interface_addresses(name, fixture.root), InterfaceAddresses()
+            )
 
 
 class ClassificationTest(unittest.TestCase):

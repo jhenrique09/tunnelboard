@@ -90,6 +90,8 @@ MIN_POINT_TO_POINT_POOL_PREFIX = 16
 def _valid_interface(interface: str) -> bool:
     return (
         bool(interface)
+        and interface.isascii()
+        and interface.isprintable()
         and len(interface) <= MAX_INTERFACE_NAME_LENGTH
         and "/" not in interface
         and not any(character.isspace() for character in interface)
