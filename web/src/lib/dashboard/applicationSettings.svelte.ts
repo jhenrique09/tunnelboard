@@ -3,6 +3,7 @@
 
 import type { TunnelBoardClient } from '#lib/api/client.ts';
 import type { ApplicationPreferences, OperationRecord, UnavailablePageInfo } from '#lib/api/types.ts';
+import type { UnavailablePageLoad } from '#lib/unavailablePage.ts';
 import { applyLocale, t, type MessageId } from '#lib/i18n.ts';
 import { applyThemePreference, themePreference, type ThemePreference } from '#lib/theme.ts';
 import { userFacingError } from '#lib/userError.ts';
@@ -21,6 +22,7 @@ export class ApplicationSettings {
   failure = $state('');
   theme = $state<ThemePreference>(themePreference());
   unavailablePage = $state<UnavailablePageInfo | null>(null);
+  unavailablePageLoad = $state<UnavailablePageLoad>('loading');
   certificateBusy = $state(false);
   // Plain, not reactive: the one preferences read in flight, shared by its callers.
   private request: Promise<void> | null = null;
@@ -89,10 +91,14 @@ export class ApplicationSettings {
 
   /** Read the page and certificate state; it may run the macOS trust check. */
   async refreshUnavailablePage() {
+    if (!this.unavailablePage) this.unavailablePageLoad = 'loading';
     try {
       this.unavailablePage = await this.client.unavailablePage();
+      this.unavailablePageLoad = 'ready';
     } catch {
+      // A failed read is said as such, never left as "checking" forever.
       this.unavailablePage = null;
+      this.unavailablePageLoad = 'failed';
     }
   }
 

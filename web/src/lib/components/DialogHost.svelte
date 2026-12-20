@@ -3,6 +3,7 @@
   // SPDX-License-Identifier: GPL-3.0-or-later
 
   import type { TunnelBoardClient } from '#lib/api/client.ts';
+  import type { UnavailablePageLoad } from '#lib/unavailablePage.ts';
   import type { ApplicationPreferences, UnavailablePageInfo } from '#lib/api/types.ts';
   import type { ThemePreference } from '#lib/theme.ts';
   import type { DashboardState } from '#lib/dashboard/dashboardState.svelte.ts';
@@ -35,6 +36,7 @@
     savingPreferences,
     settingsFailure,
     unavailablePage = null,
+    unavailablePageLoad = 'loading',
     certificateBusy = false,
     handlers
   }: {
@@ -46,6 +48,7 @@
     savingPreferences: boolean;
     settingsFailure: string;
     unavailablePage?: UnavailablePageInfo | null;
+    unavailablePageLoad?: UnavailablePageLoad;
     certificateBusy?: boolean;
     handlers: DialogHandlers;
   } = $props();
@@ -263,8 +266,11 @@
     onsave={handlers.saveApplicationPreferences}
     onprepareuninstall={handlers.prepareApplicationUninstall}
     {unavailablePage}
+    {unavailablePageLoad}
+    routingServiceOutdated={dashboard.routingServiceUpdateRequired}
     {certificateBusy}
     oninstallcertificate={handlers.installUnavailablePageCertificate}
     onremovecertificate={handlers.removeUnavailablePageCertificate}
+    onretrycertificate={handlers.refreshUnavailablePage}
   />
 {/if}

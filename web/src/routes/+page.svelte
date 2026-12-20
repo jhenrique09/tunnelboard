@@ -399,6 +399,7 @@
   savingPreferences={settings.saving}
   settingsFailure={settings.failure}
   unavailablePage={settings.unavailablePage}
+  unavailablePageLoad={settings.unavailablePageLoad}
   certificateBusy={settings.certificateBusy}
   handlers={{
     applyReviewedRoutes: (force, review) => void routing.performRouteApply(force, review),
@@ -418,6 +419,7 @@
     prepareApplicationUninstall: () => settings.prepareUninstall(),
     installUnavailablePageCertificate: () => settings.installCertificate(),
     removeUnavailablePageCertificate: () => settings.removeCertificate(),
+    refreshUnavailablePage: () => void settings.refreshUnavailablePage(),
     closeApplicationSettings: () => settings.close()
   }}
 />

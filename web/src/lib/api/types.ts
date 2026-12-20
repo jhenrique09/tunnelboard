@@ -72,6 +72,12 @@ export interface UnavailablePageInfo {
   https: {
     supported: boolean;
     available?: boolean;
+    /**
+     * Why `available` is false: the routing service is missing or not running
+     * (`service_unavailable`), or too old to answer certificate requests
+     * (`service_outdated`). Absent from backends that predate it.
+     */
+    reason?: 'service_unavailable' | 'service_outdated';
     installed: boolean;
     trusted: boolean;
   };

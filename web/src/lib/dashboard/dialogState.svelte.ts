@@ -43,6 +43,7 @@ export interface DialogHandlers {
   prepareApplicationUninstall: () => void;
   installUnavailablePageCertificate: () => void;
   removeUnavailablePageCertificate: () => void;
+  refreshUnavailablePage: () => void;
   closeApplicationSettings: () => void;
 }
 

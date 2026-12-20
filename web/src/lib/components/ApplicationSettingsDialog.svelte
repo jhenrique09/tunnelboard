@@ -8,6 +8,7 @@
   import { t } from '#lib/i18n.ts';
   import type { ThemePreference } from '#lib/theme.ts';
   import { dialogEscape, dialogFocus } from '#lib/dialogFocus.ts';
+  import { unavailablePageCertificateView, type UnavailablePageLoad } from '#lib/unavailablePage.ts';
 
   let {
     preferences,
@@ -16,12 +17,15 @@
     blocked = false,
     error = '',
     unavailablePage = null,
+    unavailablePageLoad = 'loading',
+    routingServiceOutdated = false,
     certificateBusy = false,
     onclose,
     onsave,
     onprepareuninstall,
     oninstallcertificate,
-    onremovecertificate
+    onremovecertificate,
+    onretrycertificate
   }: {
     preferences: ApplicationPreferences;
     themePreference: ThemePreference;
@@ -29,12 +33,15 @@
     blocked?: boolean;
     error?: string;
     unavailablePage?: UnavailablePageInfo | null;
+    unavailablePageLoad?: UnavailablePageLoad;
+    routingServiceOutdated?: boolean;
     certificateBusy?: boolean;
     onclose: () => void;
     onsave: (preferences: ApplicationPreferences, theme: ThemePreference) => void;
     onprepareuninstall: () => void;
     oninstallcertificate: () => void;
     onremovecertificate: () => void;
+    onretrycertificate: () => void;
   } = $props();
 
   let showInTray = $state(untrack(() => preferences.show_in_tray));
@@ -42,17 +49,8 @@
   let locale = $state(untrack(() => preferences.locale));
   let theme = $state<ThemePreference>(untrack(() => themePreference));
   let showUnavailablePage = $state(untrack(() => preferences.unavailable_page));
-  const https = $derived(unavailablePage?.https ?? null);
-  const httpsCopy = $derived(
-    !unavailablePage
-      ? t('settings_unavailable_page_checking')
-      : !https?.supported
-        ? t('settings_unavailable_page_https_unsupported')
-        : https.available === false
-          ? t('settings_unavailable_page_https_service')
-          : https.trusted
-            ? t('settings_unavailable_page_https_trusted')
-            : t('settings_unavailable_page_https_missing')
+  const certificate = $derived(
+    unavailablePageCertificateView(unavailablePage, unavailablePageLoad, routingServiceOutdated)
   );
   const controlsLocked = $derived(busy || blocked || certificateBusy);
 </script>
@@ -116,19 +114,23 @@
           <div class="certificate" aria-live="polite">
             <span>
               <strong>{t('settings_unavailable_page_https_label')}</strong>
-              <small>{httpsCopy}</small>
+              <small>{t(certificate.message)}</small>
             </span>
-            {#if https?.supported && https.available !== false}
-              {#if https.installed && https.trusted}
+            {#each certificate.actions as action (action)}
+              {#if action === 'install'}
+                <button class="button secondary" disabled={controlsLocked} onclick={oninstallcertificate}>
+                  {t('settings_unavailable_page_install')}
+                </button>
+              {:else if action === 'remove'}
                 <button class="button secondary" disabled={controlsLocked} onclick={onremovecertificate}>
                   {t('settings_unavailable_page_remove')}
                 </button>
               {:else}
-                <button class="button secondary" disabled={controlsLocked} onclick={oninstallcertificate}>
-                  {t('settings_unavailable_page_install')}
+                <button class="button secondary" disabled={controlsLocked} onclick={onretrycertificate}>
+                  {t('common_retry')}
                 </button>
               {/if}
-            {/if}
+            {/each}
           </div>
         {/if}
       </div>
