@@ -20,13 +20,14 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unicodedata
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path, PurePosixPath
 from string import Template
-from typing import Any, Callable, Mapping, Sequence
+from typing import Any, Callable, Iterator, Mapping, Sequence
 from urllib.parse import urlparse
 
 from tunnelboard_tunnel_contract import AuthMethod, DriverConfig, Endpoint
@@ -442,13 +443,37 @@ def ensure_local_config(
 
 
 
+# Parsed settings by (resolved path, content digest). Settings are immutable and
+# parsing depends only on the file's content, while one status poll used to load
+# and fully validate the same unchanged file many times.
+_SETTINGS_CACHE: dict[tuple[str, str], Settings] = {}
+_SETTINGS_CACHE_LIMIT = 8
+_SETTINGS_CACHE_LOCK = threading.Lock()
+
+
 def load_settings(config_path: Path) -> Settings:
     ensure_local_config(config_path)
     source = config_path.resolve()
     try:
-        data = json.loads(source.read_text(encoding="utf-8"))
+        content = source.read_bytes()
     except FileNotFoundError as error:
         raise TunnelBoardError(f"configuration file not found: {source}") from error
+    key = (str(source), hashlib.sha256(content).hexdigest())
+    with _SETTINGS_CACHE_LOCK:
+        cached = _SETTINGS_CACHE.get(key)
+    if cached is not None:
+        return cached
+    settings = _parse_settings(source, content)
+    with _SETTINGS_CACHE_LOCK:
+        if len(_SETTINGS_CACHE) >= _SETTINGS_CACHE_LIMIT:
+            _SETTINGS_CACHE.pop(next(iter(_SETTINGS_CACHE)))
+        _SETTINGS_CACHE[key] = settings
+    return settings
+
+
+def _parse_settings(source: Path, content: bytes) -> Settings:
+    try:
+        data = json.loads(content.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError) as error:
         raise TunnelBoardError(f"invalid JSON in {source}: {error}") from error
 
@@ -980,21 +1005,72 @@ def validate_resource_setup(value: object, label: str) -> None:
         )
 
 
+def _domain_base(pattern: str) -> str:
+    return pattern[2:] if pattern.startswith("*.") else pattern
+
+
+def _ancestors_or_self(domain: str) -> Iterator[str]:
+    """The domain and every parent domain, from longest to shortest."""
+    labels = domain.split(".")
+    for offset in range(len(labels)):
+        yield ".".join(labels[offset:])
+
+
+def _first_overlap(
+    entries: Sequence[tuple[str, str]],
+    candidates: Sequence[tuple[str, str]],
+    overlaps: Callable[[str, str], bool],
+    *,
+    same_list: bool,
+    distinct_owners: bool = True,
+) -> tuple[int, int] | None:
+    """The first conflicting pair, in the order a nested loop would find it.
+
+    Two patterns can overlap only when one base domain is the other or a parent
+    of it, so each entry is compared only with candidates filed under its own
+    base or a parent of it, instead of with every candidate.
+    """
+    by_base: dict[str, list[int]] = {}
+    for index, (_owner, pattern) in enumerate(candidates):
+        by_base.setdefault(_domain_base(pattern), []).append(index)
+    first: tuple[int, int] | None = None
+
+    def consider(left: int, right: int) -> None:
+        nonlocal first
+        pair = (min(left, right), max(left, right)) if same_list else (left, right)
+        if first is None or pair < first:
+            first = pair
+
+    for index, (owner, pattern) in enumerate(entries):
+        for base in _ancestors_or_self(_domain_base(pattern)):
+            for other in by_base.get(base, ()):
+                if same_list and other == index:
+                    continue
+                other_owner, other_pattern = candidates[other]
+                if distinct_owners and other_owner == owner:
+                    continue
+                if overlaps(pattern, other_pattern):
+                    consider(index, other)
+    return first
+
+
 def validate_domain_overlap(clients: Sequence[Client]) -> None:
     entries = [
         (client.name, domain)
         for client in clients
         for domain in client_routing_domains(client)
     ]
-    for offset, (left_name, left) in enumerate(entries):
-        for right_name, right in entries[offset + 1 :]:
-            if left_name == right_name:
-                continue
-            if domain_patterns_overlap(left, right):
-                raise TunnelBoardError(
-                    f"ambiguous domain overlap: {left_name} {left} conflicts with "
-                    f"{right_name} {right}"
-                )
+    found = _first_overlap(entries, entries, domain_patterns_overlap, same_list=True)
+    if found is not None:
+        (left_name, left), (right_name, right) = entries[found[0]], entries[found[1]]
+        raise TunnelBoardError(
+            f"ambiguous domain overlap: {left_name} {left} conflicts with "
+            f"{right_name} {right}"
+        )
+
+
+def _aliases_overlap(first: str, second: str) -> bool:
+    return first == second or first.endswith(f".{second}") or second.endswith(f".{first}")
 
 
 def validate_alias_overlap(clients: Sequence[Client]) -> None:
@@ -1008,37 +1084,92 @@ def validate_alias_overlap(clients: Sequence[Client]) -> None:
         for client in clients
         for alias in client.aliases
     ]
-    for alias_owner, alias_name in aliases:
-        for domain_owner, domain in routed_domains:
-            if domain_patterns_overlap(alias_name, domain):
-                raise TunnelBoardError(
-                    f"local alias overlap: {alias_owner} {alias_name} conflicts with "
-                    f"{domain_owner} {domain}"
-                )
-    for offset, (left_owner, left) in enumerate(aliases):
-        for right_owner, right in aliases[offset + 1 :]:
-            if left == right or left.endswith(f".{right}") or right.endswith(f".{left}"):
-                raise TunnelBoardError(
-                    f"local alias overlap: {left_owner} {left} conflicts with "
-                    f"{right_owner} {right}"
-                )
+    # An alias conflicts with a routed domain of its parent, and with a routed
+    # domain under it; the second is found from the domain's side.
+    first: tuple[int, int] | None = None
+    forward = _first_overlap(
+        aliases,
+        routed_domains,
+        domain_patterns_overlap,
+        same_list=False,
+        distinct_owners=False,
+    )
+    if forward is not None:
+        first = forward
+    backward = _first_overlap(
+        routed_domains,
+        aliases,
+        lambda domain, alias: domain_patterns_overlap(alias, domain),
+        same_list=False,
+        distinct_owners=False,
+    )
+    if backward is not None:
+        pair = (backward[1], backward[0])
+        if first is None or pair < first:
+            first = pair
+    if first is not None:
+        (alias_owner, alias_name), (domain_owner, domain) = (
+            aliases[first[0]],
+            routed_domains[first[1]],
+        )
+        raise TunnelBoardError(
+            f"local alias overlap: {alias_owner} {alias_name} conflicts with "
+            f"{domain_owner} {domain}"
+        )
+    found = _first_overlap(
+        aliases, aliases, _aliases_overlap, same_list=True, distinct_owners=False
+    )
+    if found is not None:
+        (left_owner, left), (right_owner, right) = aliases[found[0]], aliases[found[1]]
+        raise TunnelBoardError(
+            f"local alias overlap: {left_owner} {left} conflicts with "
+            f"{right_owner} {right}"
+        )
 
 
 def validate_cidr_overlap(clients: Sequence[Client]) -> None:
+    """Reject networks of different clients that overlap.
+
+    Two networks overlap only when one contains the other, so after sorting by
+    first address (larger networks first) each network is compared only with the
+    networks that still contain it, instead of with every other network.
+    """
     entries = [
         (client.name, subnet)
         for client in clients
         for subnet in client.subnets
     ]
-    for offset, (left_name, left) in enumerate(entries):
-        for right_name, right in entries[offset + 1 :]:
-            if left_name == right_name or left.version != right.version:
-                continue
-            if left.overlaps(right):
-                raise TunnelBoardError(
-                    f"ambiguous CIDR overlap: {left_name} {left} overlaps "
-                    f"{right_name} {right}"
-                )
+    order = sorted(
+        range(len(entries)),
+        key=lambda index: (
+            entries[index][1].version,
+            int(entries[index][1].network_address),
+            entries[index][1].prefixlen,
+        ),
+    )
+    first: tuple[int, int] | None = None
+    open_networks: list[int] = []
+    for index in order:
+        name, network = entries[index]
+        while open_networks:
+            outer = entries[open_networks[-1]][1]
+            if outer.version == network.version and int(network.network_address) <= int(
+                outer.broadcast_address
+            ):
+                break
+            open_networks.pop()
+        for other in open_networks:
+            if entries[other][0] != name:
+                pair = (min(index, other), max(index, other))
+                if first is None or pair < first:
+                    first = pair
+        open_networks.append(index)
+    if first is not None:
+        (left_name, left), (right_name, right) = entries[first[0]], entries[first[1]]
+        raise TunnelBoardError(
+            f"ambiguous CIDR overlap: {left_name} {left} overlaps "
+            f"{right_name} {right}"
+        )
 
 
 def json_fragment(value: Any) -> str:
