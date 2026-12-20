@@ -518,7 +518,15 @@ class FortinetPlugin(TunnelPlugin):
 
     def _on_callback_response(self, response: bytes) -> bytes:
         transformed = _fortinet_callback_response(response)
-        if transformed is not response:
+        if transformed is SUCCESS_CALLBACK_RESPONSE:
+            # The browser half is done. PPP negotiation that follows is bounded by
+            # the agent's startup deadline, not by the window the operator had to
+            # open the link, which would otherwise expire a successful sign-in.
+            if (
+                self._challenge is not None
+                and self._challenge.method is AuthMethod.SAML
+            ):
+                self._challenge = None
             self.context.log("the gateway accepted the browser sign-in callback")
         else:
             self.context.log("the gateway did not accept this browser callback")

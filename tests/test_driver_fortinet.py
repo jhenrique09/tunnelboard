@@ -33,6 +33,7 @@ from tunnelboard_tunnel_agent.callback import (  # noqa: E402
 )
 from tunnelboard_tunnel_contract import (  # noqa: E402
     AuthMethod,
+    Challenge,
     ChallengeResponse,
     ContractError,
     DriverConfig,
@@ -297,6 +298,36 @@ class OutputClassificationTest(unittest.TestCase):
         self.assertEqual(
             lines, ["the gateway accepted the browser sign-in callback"]
         )
+
+    def test_an_accepted_callback_ends_the_browser_challenge(self):
+        # The gateway can take a while to bring PPP up after the callback. Keeping
+        # the browser challenge until then lets its window expire on a sign-in that
+        # already succeeded.
+        driver = plugin(authentication=AuthMethod.SAML)
+        driver._challenge = Challenge(
+            "s" * 22,
+            AuthMethod.SAML,
+            prompt_code="driver.auth.browser_required",
+            expires_in=SAML_CALLBACK_TIMEOUT,
+            callback_port=8020,
+        )
+        driver._on_callback_response(
+            b"HTTP/1.1 200 OK\r\n\r\nSAML session id received from Fortinet server."
+        )
+        self.assertIsNone(driver._challenge)
+
+    def test_a_rejected_callback_keeps_the_browser_challenge(self):
+        driver = plugin(authentication=AuthMethod.SAML)
+        challenge = Challenge(
+            "s" * 22,
+            AuthMethod.SAML,
+            prompt_code="driver.auth.browser_required",
+            expires_in=SAML_CALLBACK_TIMEOUT,
+            callback_port=8020,
+        )
+        driver._challenge = challenge
+        driver._on_callback_response(b"HTTP/1.1 200 OK\r\n\r\nInvalid redirect")
+        self.assertIs(driver._challenge, challenge)
 
     def test_the_benign_whitelist_debug_line_is_not_a_failure(self):
         # A correctly pinned connection logs a validation failure immediately

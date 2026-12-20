@@ -127,6 +127,7 @@ class DriverAgent:
         self._recovery_attempted = False
         self._vendor_retrying = False
         self._restart_count = 0
+        self._startup_deadline = float("inf")
         self._stopping = asyncio.Event()
         self._fatal: str | None = None
         self._transport_endpoints: tuple[Endpoint, ...] = tuple(config.endpoints)
@@ -202,6 +203,13 @@ class DriverAgent:
             elif message_code:
                 detail = f" ({message_code})"
             self._log(f"state {self._state.value} -> {state.value}{detail}")
+        if (
+            self._state is TunnelState.AUTH_REQUIRED
+            and state is not TunnelState.AUTH_REQUIRED
+        ):
+            # The operator's time is not the tunnel's. The bound restarts once the
+            # answer is in, so a slow answer is not spent on an immediate failure.
+            self._startup_deadline = self._clock().time() + STARTUP_TIMEOUT
         self._state = state
         self._error_code = error_code
         self._message_code = message_code
@@ -287,7 +295,7 @@ class DriverAgent:
         return tuple(str(server) for server in servers) if isinstance(servers, list) else ()
 
     async def _supervise(self) -> None:
-        deadline = self._clock().time() + STARTUP_TIMEOUT
+        self._startup_deadline = self._clock().time() + STARTUP_TIMEOUT
         while not self._stopping.is_set():
             await self._cycle()
             if self._state is TunnelState.FAILED:
@@ -296,7 +304,7 @@ class DriverAgent:
                 self._connected_since is None
                 and self._state
                 not in {TunnelState.CONNECTED, TunnelState.AUTH_REQUIRED}
-                and self._clock().time() > deadline
+                and self._clock().time() > self._startup_deadline
                 and not self._vendor_retrying
             ):
                 self._fail(

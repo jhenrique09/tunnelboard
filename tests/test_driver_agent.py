@@ -32,6 +32,7 @@ if str(AGENT_SOURCE) not in sys.path:
 
 from tunnelboard_tunnel_agent.agent import (  # noqa: E402
     RECOVERY_ATTEMPT_DELAY,
+    STARTUP_TIMEOUT,
     DriverAgent,
 )
 from tunnelboard_tunnel_agent.bridge import LoopbackBridge  # noqa: E402
@@ -820,6 +821,16 @@ class FakeProxy:
         self.listening = False
 
 
+class SteppingClock:
+    """A loop stand-in whose time the test sets explicitly."""
+
+    def __init__(self) -> None:
+        self.now = 0.0
+
+    def time(self) -> float:
+        return self.now
+
+
 class FakeControl:
     def __init__(self) -> None:
         self.started = False
@@ -1042,6 +1053,74 @@ class DriverAgentTest(unittest.IsolatedAsyncioTestCase):
         await agent._supervise()
         self.assertIs(agent.observation().state, TunnelState.CONNECTING)
         self.assertFalse(self.proxy.listening)
+
+    async def test_the_startup_deadline_restarts_after_the_operator_answers(self):
+        # An operator who takes longer than the startup bound to answer must not see
+        # the tunnel fail on the very next cycle with the answer already spent.
+        agent = self.build(authentication=AuthMethod.SAML)
+        await agent._startup()
+        clock = SteppingClock()
+        agent._clock = lambda: clock  # type: ignore[assignment]
+        challenge = Challenge(
+            new_challenge_id(),
+            AuthMethod.SAML,
+            prompt_code="driver.auth.browser_required",
+            expires_in=900,
+        )
+        script = [
+            (0, VendorState(TunnelState.AUTH_REQUIRED, challenge=challenge)),
+            (STARTUP_TIMEOUT + 20, VendorState(TunnelState.AUTH_REQUIRED, challenge=challenge)),
+            (STARTUP_TIMEOUT + 21, VendorState(TunnelState.CONNECTING)),
+            (STARTUP_TIMEOUT + 60, VendorState(TunnelState.CONNECTING)),
+        ]
+        cycle = agent._cycle
+
+        async def scripted_cycle():
+            moment, state = script.pop(0)
+            clock.now = moment
+            self.plugin.next_state = state
+            await cycle()
+            if not script:
+                agent._stopping.set()
+
+        agent._cycle = scripted_cycle  # type: ignore[method-assign]
+        with patch("tunnelboard_tunnel_agent.agent.POLL_INTERVAL", 0):
+            await agent._supervise()
+
+        self.assertIs(agent.observation().state, TunnelState.CONNECTING)
+        self.assertIs(agent.observation().error_code, ErrorCode.NONE)
+
+    async def test_the_restarted_startup_deadline_still_bounds_the_tunnel(self):
+        agent = self.build(authentication=AuthMethod.SAML)
+        await agent._startup()
+        clock = SteppingClock()
+        agent._clock = lambda: clock  # type: ignore[assignment]
+        challenge = Challenge(
+            new_challenge_id(),
+            AuthMethod.SAML,
+            prompt_code="driver.auth.browser_required",
+            expires_in=900,
+        )
+        script = [
+            (0, VendorState(TunnelState.AUTH_REQUIRED, challenge=challenge)),
+            (200, VendorState(TunnelState.CONNECTING)),
+            (200 + STARTUP_TIMEOUT + 1, VendorState(TunnelState.CONNECTING)),
+        ]
+        cycle = agent._cycle
+
+        async def scripted_cycle():
+            moment, state = script.pop(0)
+            clock.now = moment
+            self.plugin.next_state = state
+            await cycle()
+            if not script:
+                agent._stopping.set()
+
+        agent._cycle = scripted_cycle  # type: ignore[method-assign]
+        with patch("tunnelboard_tunnel_agent.agent.POLL_INTERVAL", 0):
+            await agent._supervise()
+
+        self.assertIs(agent.observation().error_code, ErrorCode.TUNNEL_SETUP_FAILED)
 
     async def test_retry_flag_cannot_override_a_terminal_authentication_failure(self):
         agent = self.build()
