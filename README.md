@@ -505,7 +505,7 @@ bounded timeout.
 
 ## CLI
 
-The source CLI uses Python 3 and the standard library only. The main commands are:
+The source CLI uses Python 3.11 or newer and the standard library only. The main commands are:
 
 ```text
 python3 tunnelboard.py gen [--skip-host-checks]

@@ -78,6 +78,24 @@ jobs:
             GOOS="$goos" go vet ./...
           done
 
+  # pyproject.toml declares Python 3.11 as the minimum (owner decision D2), so
+  # the unit tests also run on it.
+  python-minimum:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - name: Install Linux GUI build dependencies
+        run: sudo apt-get update && sudo apt-get install --yes libgirepository1.0-dev libgtk-3-dev libwebkit2gtk-4.1-dev gir1.2-ayatanaappindicator3-0.1
+      - run: python -m pip install -e ".[browser,desktop,dev,packaging]"
+      - run: python -m unittest discover -s tests
+      - run: python -m py_compile tunnelboard.py
+
   routing-service-windows:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: windows-2025

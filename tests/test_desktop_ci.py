@@ -19,7 +19,7 @@ class DesktopCiTestCase(unittest.TestCase):
         jobs = source.split("jobs:\n", 1)[1]
         self.assertEqual(
             re.findall(r"^  ([a-z-]+):$", jobs, re.MULTILINE),
-            ["validate", "routing-service-windows"],
+            ["validate", "python-minimum", "routing-service-windows"],
         )
         # A same-repository pull request reuses its push run; forks run their own.
         self.assertEqual(
@@ -28,7 +28,7 @@ class DesktopCiTestCase(unittest.TestCase):
                 "github.event_name != 'pull_request' || "
                 "github.event.pull_request.head.repo.full_name != github.repository"
             ]
-            * 2,
+            * 3,
         )
         for command in (
             "python -m unittest discover -s tests -v",
@@ -41,6 +41,9 @@ class DesktopCiTestCase(unittest.TestCase):
         ):
             with self.subTest(command=command):
                 self.assertIn("run: " + command, jobs)
+        minimum = jobs.split("  python-minimum:\n", 1)[1].split("\n\n  ", 1)[0]
+        self.assertIn('python-version: "3.11"', minimum)
+        self.assertIn("run: python -m unittest discover -s tests", minimum)
         self.assertNotIn("actions/upload-artifact@", source)
         self.assertNotIn("run: python scripts/build-", source)
         self.assertNotIn("inputs.platform", source)
