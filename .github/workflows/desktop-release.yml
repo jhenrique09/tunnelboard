@@ -1,5 +1,7 @@
 name: Desktop Release
 
+run-name: Desktop Release ${{ inputs.version }} (${{ inputs.platforms }})
+
 on:
   workflow_dispatch:
     inputs:
@@ -7,6 +9,14 @@ on:
         description: Release version without the v tag prefix
         required: true
         type: string
+      platforms:
+        description: Platforms to release (macos publishes only the unsigned macOS artifacts)
+        required: true
+        default: all
+        type: choice
+        options:
+          - all
+          - macos
 
 permissions:
   contents: read
@@ -26,6 +36,11 @@ jobs:
     outputs:
       version: ${{ steps.release.outputs.version }}
       tag: ${{ steps.release.outputs.tag }}
+      platforms: ${{ steps.matrix.outputs.platforms }}
+      targets: ${{ steps.matrix.outputs.targets }}
+      drivers: ${{ steps.matrix.outputs.drivers }}
+      packages: ${{ steps.matrix.outputs.packages }}
+      has_rpm: ${{ steps.matrix.outputs.has_rpm }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -92,6 +107,11 @@ jobs:
               exit 1
             fi
           fi
+      - name: Select release platforms
+        id: matrix
+        env:
+          RELEASE_PLATFORMS: ${{ inputs.platforms }}
+        run: python3 scripts/ci/release-matrix.py
 
   validate:
     needs: prepare
@@ -100,16 +120,7 @@ jobs:
   driver-images:
     needs: [prepare, validate]
     strategy:
-      matrix:
-        include:
-          - runner: ubuntu-22.04
-            host_target: linux-x86_64
-            artifact: release-driver-images-amd64
-            python_architecture: x64
-          - runner: ubuntu-24.04-arm
-            host_target: linux-arm64
-            artifact: release-driver-images-arm64
-            python_architecture: arm64
+      matrix: ${{ fromJSON(needs.prepare.outputs.drivers) }}
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -129,38 +140,7 @@ jobs:
     needs: [prepare, driver-images]
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - runner: ubuntu-22.04
-            image_artifact: release-driver-images-amd64
-            host_target: linux-x86_64
-            python_architecture: x64
-            node_architecture: x64
-          - runner: ubuntu-24.04-arm
-            image_artifact: release-driver-images-arm64
-            host_target: linux-arm64
-            python_architecture: arm64
-            node_architecture: arm64
-          - runner: windows-2025
-            image_artifact: release-driver-images-amd64
-            host_target: windows-x86_64
-            python_architecture: x64
-            node_architecture: x64
-          - runner: windows-11-arm
-            image_artifact: release-driver-images-arm64
-            host_target: windows-arm64
-            python_architecture: arm64
-            node_architecture: x64
-          - runner: macos-26
-            image_artifact: release-driver-images-arm64
-            host_target: macos-arm64
-            python_architecture: arm64
-            node_architecture: arm64
-          - runner: macos-26-intel
-            image_artifact: release-driver-images-amd64
-            host_target: macos-x86_64
-            python_architecture: x64
-            node_architecture: x64
+      matrix: ${{ fromJSON(needs.prepare.outputs.packages) }}
     runs-on: ${{ matrix.runner }}
     environment: desktop-release
     permissions:
@@ -300,6 +280,7 @@ jobs:
           retention-days: 14
 
   rpm-package:
+    if: needs.prepare.outputs.has_rpm == 'true'
     needs: [prepare, driver-images]
     strategy:
       fail-fast: false
@@ -378,6 +359,14 @@ jobs:
 
   publish:
     needs: [prepare, package, rpm-package]
+    # rpm-package is skipped only for a macOS-only release; any other skip,
+    # failure, or cancellation upstream still blocks publication.
+    if: >-
+      !cancelled()
+      && needs.prepare.result == 'success'
+      && needs.package.result == 'success'
+      && (needs.rpm-package.result == 'success'
+      || (needs.prepare.outputs.platforms == 'macos' && needs.rpm-package.result == 'skipped'))
     runs-on: ubuntu-22.04
     environment: desktop-release
     permissions:
@@ -388,22 +377,57 @@ jobs:
           pattern: release-desktop-*
           path: release-artifacts
           merge-multiple: true
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - if: needs.prepare.outputs.has_rpm == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: release-rpm-*
           path: release-artifacts
           merge-multiple: true
       - name: Require verified release artifacts
         env:
+          RELEASE_PLATFORMS: ${{ needs.prepare.outputs.platforms }}
+          RELEASE_TARGETS: ${{ needs.prepare.outputs.targets }}
           RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
           SOURCE_SHA: ${{ github.sha }}
         run: |
+          set -euo pipefail
+          jq -e --arg version "$RELEASE_VERSION" --arg commit "$SOURCE_SHA" '.target == "macos-arm64" and .version == $version and .channel == "release" and .source_commit == $commit and .signed == false and .notarized == false' release-artifacts/*macos-arm64.build-manifest.json
+          jq -e --arg version "$RELEASE_VERSION" --arg commit "$SOURCE_SHA" '.target == "macos-x86_64" and .version == $version and .channel == "release" and .source_commit == $commit and .signed == false and .notarized == false' release-artifacts/*macos-x86_64.build-manifest.json
+
+          # Every selected target: the transferred artifact still has the size
+          # and SHA-256 its build manifest records, and every checksum file holds.
+          for target in $RELEASE_TARGETS; do
+            manifest="release-artifacts/tunnelboard-$RELEASE_VERSION-$target.build-manifest.json"
+            artifact="$(jq -er '.artifact' "$manifest")"
+            case "$artifact" in
+              "tunnelboard-$RELEASE_VERSION-$target."*) ;;
+              *) echo "Unexpected artifact name in $manifest" >&2; exit 1 ;;
+            esac
+            test "$(stat -c %s "release-artifacts/$artifact")" = "$(jq -er '.artifact_size' "$manifest")"
+            test "$(sha256sum "release-artifacts/$artifact" | cut -d ' ' -f 1)" = "$(jq -er '.artifact_sha256' "$manifest")"
+            test -f "release-artifacts/tunnelboard-$RELEASE_VERSION-$target.SHA256SUMS"
+          done
+          (cd release-artifacts && sha256sum --strict --check -- *.SHA256SUMS)
+
+          case "$RELEASE_PLATFORMS" in
+            macos)
+              # A macOS-only release carries no file from any other platform.
+              for path in release-artifacts/*; do
+                case "${path#release-artifacts/}" in
+                  "tunnelboard-$RELEASE_VERSION-macos-arm64."* | "tunnelboard-$RELEASE_VERSION-macos-x86_64."*) ;;
+                  *) echo "Unexpected file in a macOS-only release: $path" >&2; exit 1 ;;
+                esac
+              done
+              exit 0
+              ;;
+            all) ;;
+            *) echo "Unsupported release platform set: $RELEASE_PLATFORMS" >&2; exit 1 ;;
+          esac
+
           jq -e --arg version "$RELEASE_VERSION" --arg commit "$SOURCE_SHA" '.target == "windows-x86_64" and .version == $version and .channel == "release" and .source_commit == $commit and .signed == true and .notarized == false' release-artifacts/*windows-x86_64.build-manifest.json
           jq -e --arg version "$RELEASE_VERSION" --arg commit "$SOURCE_SHA" '.target == "windows-arm64" and .version == $version and .channel == "release" and .source_commit == $commit and .signed == true and .notarized == false' release-artifacts/*windows-arm64.build-manifest.json
           jq -e --arg version "$RELEASE_VERSION" --arg commit "$SOURCE_SHA" '.target == "linux-x86_64" and .version == $version and .channel == "release" and .source_commit == $commit and .signed == false and .notarized == false' release-artifacts/*linux-x86_64.build-manifest.json
           jq -e --arg version "$RELEASE_VERSION" --arg commit "$SOURCE_SHA" '.target == "linux-arm64" and .version == $version and .channel == "release" and .source_commit == $commit and .signed == false and .notarized == false' release-artifacts/*linux-arm64.build-manifest.json
-          jq -e --arg version "$RELEASE_VERSION" --arg commit "$SOURCE_SHA" '.target == "macos-arm64" and .version == $version and .channel == "release" and .source_commit == $commit and .signed == false and .notarized == false' release-artifacts/*macos-arm64.build-manifest.json
-          jq -e --arg version "$RELEASE_VERSION" --arg commit "$SOURCE_SHA" '.target == "macos-x86_64" and .version == $version and .channel == "release" and .source_commit == $commit and .signed == false and .notarized == false' release-artifacts/*macos-x86_64.build-manifest.json
           jq -e --arg version "$RELEASE_VERSION" --arg commit "$SOURCE_SHA" '.target == "linux-x86_64" and .version == $version and .source_commit == $commit and .package.format == "deb" and .package.signed == false' release-artifacts/*linux-x86_64-deb.package-manifest.json
           jq -e --arg version "$RELEASE_VERSION" --arg commit "$SOURCE_SHA" '.target == "linux-arm64" and .version == $version and .source_commit == $commit and .package.format == "deb" and .package.signed == false' release-artifacts/*linux-arm64-deb.package-manifest.json
           jq -e --arg version "$RELEASE_VERSION" --arg commit "$SOURCE_SHA" '.target == "linux-x86_64" and .version == $version and .source_commit == $commit and .package.format == "rpm" and .package.signed == true' release-artifacts/*linux-x86_64-rpm.package-manifest.json
@@ -415,6 +439,7 @@ jobs:
             jq -e --arg version "$RELEASE_VERSION" --arg commit "$SOURCE_SHA" '.target == "windows-arm64" and .version == $version and .source_commit == $commit and .package.format == "setup" and .package.signed == true' release-artifacts/*windows-arm64-setup.package-manifest.json
           fi
       - name: Verify authenticated Linux provenance
+        if: needs.prepare.outputs.platforms == 'all'
         run: |
           gh attestation verify release-artifacts/tunnelboard-*-linux-*.tar.gz --repo "$GITHUB_REPOSITORY"
           gh attestation verify release-artifacts/tunnelboard_*.deb --repo "$GITHUB_REPOSITORY"
@@ -426,10 +451,30 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           # The job has no checkout, so gh needs the repository named explicitly.
           GH_REPO: ${{ github.repository }}
+          RELEASE_PLATFORMS: ${{ needs.prepare.outputs.platforms }}
           RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
           RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
           SOURCE_SHA: ${{ github.sha }}
         run: |
+          set -euo pipefail
+          macos_only_notice="This release contains unsigned macOS artifacts only."
+          notes=()
+          if [ "$RELEASE_PLATFORMS" = macos ]; then
+            notes_file="$RUNNER_TEMP/release-notes.md"
+            {
+              echo "$macos_only_notice"
+              echo
+              echo "- Included: \`macos-arm64\` (Apple silicon) and \`macos-x86_64\` (Intel) DMG images, with their manifests, SBOMs, notices, and SHA-256 checksums."
+              echo "- The macOS artifacts are not signed or notarized by Apple."
+              echo "- Linux and Windows packages are not included in this release."
+              echo
+            } > "$notes_file"
+            notes+=(--notes-file "$notes_file")
+          elif [ "$RELEASE_PLATFORMS" != all ]; then
+            echo "Unsupported release platform set: $RELEASE_PLATFORMS" >&2
+            exit 1
+          fi
+
           tag_exists=false
           if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$RELEASE_TAG" >/dev/null 2>&1; then
             tag_exists=true
@@ -457,6 +502,24 @@ jobs:
               echo "Release $RELEASE_TAG is already published and immutable" >&2
               exit 1
             fi
+            # A draft left by an earlier attempt must describe the same platform
+            # set, and a macOS-only draft must hold no other platform's assets.
+            draft_body="$(gh release view "$RELEASE_TAG" --json body --jq .body)"
+            if [ "$RELEASE_PLATFORMS" = macos ]; then
+              if ! grep -qxF "$macos_only_notice" <<<"$draft_body"; then
+                echo "Draft $RELEASE_TAG was not created as a macOS-only release; delete it and rerun" >&2
+                exit 1
+              fi
+              while IFS= read -r asset; do
+                case "$asset" in
+                  "tunnelboard-$RELEASE_VERSION-macos-arm64."* | "tunnelboard-$RELEASE_VERSION-macos-x86_64."*) ;;
+                  *) echo "Draft $RELEASE_TAG holds a non-macOS asset ($asset); delete it and rerun" >&2; exit 1 ;;
+                esac
+              done < <(gh release view "$RELEASE_TAG" --json assets --jq '.assets[].name')
+            elif grep -qxF "$macos_only_notice" <<<"$draft_body"; then
+              echo "Draft $RELEASE_TAG was created as a macOS-only release; delete it and rerun" >&2
+              exit 1
+            fi
           else
             prerelease=()
             if [[ "$RELEASE_VERSION" == *-* ]]; then
@@ -467,6 +530,7 @@ jobs:
               --verify-tag \
               --title "TunnelBoard $RELEASE_VERSION" \
               --generate-notes \
+              "${notes[@]}" \
               "${prerelease[@]}"
           fi
 

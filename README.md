@@ -730,6 +730,17 @@ with a release version. For example:
 gh workflow run desktop-release.yml --ref main -f version=1.2.3
 ```
 
+The `platforms` input defaults to `all`. Choose `macos` to publish only the unsigned
+`macos-arm64` and `macos-x86_64` artifacts: the Linux, Windows, and RPM jobs are
+skipped, both driver-image architectures are still built because the two macOS
+targets consume them, and the release notes state that Linux and Windows packages
+are not included. Every check that applies to the macOS artifacts still runs. A
+published release is immutable, so the other platforms then need a later version:
+
+```sh
+gh workflow run desktop-release.yml --ref main -f version=1.2.3 -f platforms=macos
+```
+
 The manually started release workflow verifies the
 embedded multi-image driver archive by size and SHA-256, and every image in it by
 platform, reference, and loaded image ID, signs Windows payloads, MSI, Setup, and Fedora RPM packages, attests

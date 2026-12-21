@@ -6,6 +6,7 @@ import importlib.util
 import json
 import plistlib
 import re
+import runpy
 import stat
 import subprocess
 import sys
@@ -483,35 +484,37 @@ Load command 9
 
     def test_release_workflow_matrix_covers_all_supported_architectures(self):
         root = Path(__file__).resolve().parent.parent
-        for name in ("desktop-release.yml",):
-            source = (root / ".github/workflows" / name).read_text(encoding="utf-8")
-            for target in (
+        build = runpy.run_path(str(root / "scripts/ci/release-matrix.py"))[
+            "build_release_matrices"
+        ]
+        packages = build("workflow_dispatch", "all")["packages"]["include"]
+        runners = {entry["host_target"]: entry["runner"] for entry in packages}
+        self.assertEqual(
+            set(runners),
+            {
                 "windows-x86_64",
                 "windows-arm64",
                 "linux-x86_64",
                 "linux-arm64",
                 "macos-arm64",
                 "macos-x86_64",
-            ):
-                with self.subTest(workflow=name, target=target):
-                    self.assertIn(f"host_target: {target}", source)
-            self.assertIn("runner: ubuntu-24.04-arm", source)
-            self.assertIn("runner: windows-11-arm", source)
-            self.assertIn("runner: macos-26-intel", source)
+            },
+        )
+        self.assertEqual(runners["linux-arm64"], "ubuntu-24.04-arm")
+        self.assertEqual(runners["windows-arm64"], "windows-11-arm")
+        self.assertEqual(runners["macos-x86_64"], "macos-26-intel")
 
     def test_release_arm_driver_images_use_the_native_linux_build_target(self):
         root = Path(__file__).resolve().parent.parent
-        for name in ("desktop-release.yml",):
-            source = (root / ".github/workflows" / name).read_text(encoding="utf-8")
-            with self.subTest(workflow=name):
-                self.assertIn(
-                    "runner: ubuntu-24.04-arm\n            host_target: linux-arm64",
-                    source,
-                )
-                self.assertNotIn(
-                    "runner: ubuntu-24.04-arm\n            host_target: macos-arm64",
-                    source,
-                )
+        build = runpy.run_path(str(root / "scripts/ci/release-matrix.py"))[
+            "build_release_matrices"
+        ]
+        for platforms in ("all", "macos"):
+            drivers = build("workflow_dispatch", platforms)["drivers"]["include"]
+            arm, = [entry for entry in drivers if entry["artifact"].endswith("-arm64")]
+            with self.subTest(platforms=platforms):
+                self.assertEqual(arm["runner"], "ubuntu-24.04-arm")
+                self.assertEqual(arm["host_target"], "linux-arm64")
 
     def test_linux_workflow_jobs_install_pygobject_build_dependencies(self):
         root = Path(__file__).resolve().parent.parent

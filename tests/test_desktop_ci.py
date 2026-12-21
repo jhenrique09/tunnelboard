@@ -97,8 +97,8 @@ class DesktopCiTestCase(unittest.TestCase):
         driver_job = source.split("  driver-images:\n", 1)[1].split("  package:\n", 1)[0]
         self.assertIn("needs: [prepare, validate]", driver_job)
         self.assertIn("scripts/build-driver-bundles.py", driver_job)
-        for target in ("linux-x86_64", "linux-arm64"):
-            self.assertIn("host_target: " + target, driver_job)
+        # The driver architectures come from the selected release platforms.
+        self.assertIn("matrix: ${{ fromJSON(needs.prepare.outputs.drivers) }}", driver_job)
         for job in ("package", "rpm-package"):
             body = source.split(f"  {job}:\n", 1)[1].split("\n\n  ", 1)[0]
             self.assertIn("driver-images]", body)
