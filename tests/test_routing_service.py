@@ -318,7 +318,9 @@ class RoutingServiceClientTestCase(unittest.TestCase):
 
         kernel32 = Kernel32()
         started = time.monotonic()
-        with _WindowsPipeConnection(42, kernel32, time.monotonic() + 0.05) as connection:
+        # The deadline must still be ahead when read() starts; a deadline that
+        # has already passed raises before any I/O, with nothing to cancel.
+        with _WindowsPipeConnection(42, kernel32, time.monotonic() + 0.5) as connection:
             with self.assertRaises(TimeoutError):
                 connection.read(4)
         self.assertTrue(kernel32.cancelled.is_set())
