@@ -426,7 +426,18 @@ def stage_linux_tree(
     if package_format == "deb":
         documentation = destination / "usr/share/doc/tunnelboard"
         documentation.mkdir(parents=True)
-        shutil.copy2(root / "packaging/linux/LICENSE.txt", documentation / "copyright")
+        for relative in BUNDLED_NOTICES:
+            notice = app / "_internal" / relative
+            if notice.is_symlink() or not notice.is_file():
+                raise TunnelBoardError(f"the desktop bundle is missing {relative}")
+        (documentation / "copyright").write_text(
+            debian_copyright(
+                (root / "packaging/linux/LICENSE.txt").read_text(encoding="utf-8"),
+                library_directory=library_directory,
+            ),
+            encoding="utf-8",
+            newline="\n",
+        )
         changelog = (
             f"tunnelboard ({debian_package_version(version)}) stable; urgency=medium\n\n"
             "  * Publish the native TunnelBoard desktop package.\n\n"
@@ -473,6 +484,69 @@ def debian_control(*, version: str, architecture: str) -> str:
         f"Homepage: {PRODUCT_ORIGIN}\n"
         "Description: Multi-VPN desktop control center\n"
         " TunnelBoard runs isolated VPN connections and applies selective routing.\n"
+    )
+
+
+GPL_TEXT_MARKER = "The complete text of the GNU General Public License version 3 follows."
+GPL_LATER_GRANT = (
+    "either version 3 of the License, or (at your option) any later version"
+)
+BUNDLED_NOTICES = ("licenses/THIRD_PARTY_NOTICES.txt", "sbom.json")
+
+
+def _dep5_text(paragraphs: Sequence[str]) -> str:
+    """Indent a multi-paragraph field body, with " ." for each blank line."""
+    lines: list[str] = []
+    for index, paragraph in enumerate(paragraphs):
+        if index:
+            lines.append(" .")
+        lines.extend(f" {line}" if line else " ." for line in paragraph.splitlines())
+    return "\n".join(lines)
+
+
+def debian_copyright(license_text: str, *, library_directory: str = "lib") -> str:
+    """Render the DEP-5 copyright file of the DEB package.
+
+    The notice comes from packaging/linux/LICENSE.txt, the one source of the
+    project's license statement, without the full GPL text that follows it:
+    Debian ships that text once, in /usr/share/common-licenses, and a package must
+    reference it there rather than repeat it. The third-party notices stay in the
+    application payload, and the file names where.
+    """
+    header, marker, _full_text = license_text.partition(GPL_TEXT_MARKER)
+    if not marker:
+        raise TunnelBoardError("the Linux license file does not mark the GPL text")
+    paragraphs = [paragraph.strip() for paragraph in header.strip().split("\n\n")]
+    name, _separator, copyright_line = paragraphs[0].partition("\n")
+    holder = copyright_line.removeprefix("Copyright (C) ").strip()
+    if name.strip() != "TunnelBoard" or holder == copyright_line.strip() or not holder:
+        raise TunnelBoardError("the Linux license file does not state its copyright")
+    notice = [p for p in paragraphs[1:] if not p.startswith("Third-party components")]
+    third_party = [p for p in paragraphs[1:] if p.startswith("Third-party components")]
+    if GPL_LATER_GRANT not in " ".join(" ".join(notice).split()) or len(third_party) != 1:
+        raise TunnelBoardError("the Linux license file is not the reviewed GPL-3+ notice")
+    application = f"/usr/{library_directory}/tunnelboard/_internal"
+    locations = "\n".join(
+        f"{application}/{relative}" for relative in BUNDLED_NOTICES
+    )
+    comment = [third_party[0], f"They are installed as:\n{locations}"]
+    common_license = (
+        "On Debian systems, the complete text of the GNU General Public License\n"
+        'version 3 can be found in "/usr/share/common-licenses/GPL-3".'
+    )
+    return (
+        "Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/\n"
+        "Upstream-Name: TunnelBoard\n"
+        f"Upstream-Contact: TunnelBoard Release Engineering <{RELEASE_CONTACT}>\n"
+        f"Source: {PRODUCT_ORIGIN}\n"
+        f"Comment:\n{_dep5_text(comment)}\n"
+        "\n"
+        "Files: *\n"
+        f"Copyright: {holder}\n"
+        "License: GPL-3+\n"
+        "\n"
+        "License: GPL-3+\n"
+        f"{_dep5_text([*notice, common_license])}\n"
     )
 
 

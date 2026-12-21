@@ -21,6 +21,7 @@ from tunnelboard.native_packages import (
     build_windows_msi,
     build_windows_setup,
     debian_control,
+    debian_copyright,
     debian_package_version,
     package_architecture,
     package_info_document,
@@ -344,9 +345,77 @@ class NativePackagePayloadTestCase(unittest.TestCase):
         executable.write_bytes(b"application")
         executable.chmod(0o755)
         (internal / "resource.txt").write_text("resource", encoding="utf-8")
+        (internal / "licenses").mkdir()
+        (internal / "licenses/THIRD_PARTY_NOTICES.txt").write_text("notices", encoding="utf-8")
+        (internal / "sbom.json").write_text("{}", encoding="utf-8")
 
     def tearDown(self):
         self.temporary.cleanup()
+
+    def test_debian_copyright_references_the_common_gpl_and_bundled_notices(self):
+        destination = self.root / "deb-rootfs"
+        stage_linux_tree(
+            root=ROOT,
+            bundle=self.bundle,
+            destination=destination,
+            package_format="deb",
+            version="1.2.3",
+            target="linux-x86_64",
+            source_commit="a" * 40,
+        )
+
+        copyright_file = (destination / "usr/share/doc/tunnelboard/copyright").read_text(
+            encoding="utf-8"
+        )
+        header, files, license_paragraph = copyright_file.rstrip("\n").split("\n\n")
+        self.assertTrue(
+            header.startswith(
+                "Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/\n"
+            )
+        )
+        self.assertIn("Upstream-Name: TunnelBoard\n", header)
+        for relative in ("licenses/THIRD_PARTY_NOTICES.txt", "sbom.json"):
+            self.assertIn(f" /usr/lib/tunnelboard/_internal/{relative}\n", header + "\n")
+            self.assertTrue((destination / "usr/lib/tunnelboard/_internal" / relative).is_file())
+        self.assertRegex(files, r"^Files: \*\nCopyright: 2026 \S.*\nLicense: GPL-3\+$")
+        self.assertTrue(license_paragraph.startswith("License: GPL-3+\n"))
+        self.assertIn('"/usr/share/common-licenses/GPL-3"', license_paragraph)
+        self.assertIn("(at your option) any later version", license_paragraph)
+        # Every continuation line is indented, and blank lines are " ." (DEP-5).
+        for line in copyright_file.splitlines():
+            if line and ":" not in line.split(" ", 1)[0]:
+                self.assertTrue(line.startswith(" "), line)
+        # Debian ships the GPL once; the package must not repeat its full text.
+        for phrase in ("TERMS AND CONDITIONS", "Preamble", "END OF TERMS"):
+            self.assertNotIn(phrase, copyright_file)
+        self.assertFalse((destination / "usr/share/licenses").exists())
+
+    def test_debian_copyright_refuses_an_unreviewed_license_file(self):
+        license_text = (ROOT / "packaging/linux/LICENSE.txt").read_text(encoding="utf-8")
+        debian_copyright(license_text)
+        for changed in (
+            license_text.replace("The complete text of the GNU", "The GNU", 1),
+            license_text.replace("Copyright (C) ", "", 1),
+            license_text.replace("(at your option) any later version", "only", 1),
+            license_text.replace("Third-party components", "Other components", 1),
+        ):
+            with self.subTest(changed=changed[:80]):
+                with self.assertRaises(TunnelBoardError):
+                    debian_copyright(changed)
+
+    def test_debian_staging_requires_the_bundled_third_party_notices(self):
+        (self.bundle / "_internal/licenses/THIRD_PARTY_NOTICES.txt").unlink()
+
+        with self.assertRaisesRegex(TunnelBoardError, "THIRD_PARTY_NOTICES"):
+            stage_linux_tree(
+                root=ROOT,
+                bundle=self.bundle,
+                destination=self.root / "deb-rootfs",
+                package_format="deb",
+                version="1.2.3",
+                target="linux-x86_64",
+                source_commit="a" * 40,
+            )
 
     def test_payload_inventory_is_exact_and_rejects_changes(self):
         expected = payload_inventory(self.bundle)
