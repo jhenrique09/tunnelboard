@@ -3,6 +3,8 @@
   // SPDX-License-Identifier: GPL-3.0-or-later
 
   import { onMount } from 'svelte';
+  import { EllipsisVertical, Pencil, Pin, Plus, RefreshCw, Trash2 } from '@lucide/svelte';
+  import Menu from './Menu.svelte';
   import { ApiError, TunnelBoardClient } from '#lib/api/client.ts';
   import type { RouteConflict, RouteKind, RouteOrigin, RouteSyncReview, RouteValue, VpnSummary } from '#lib/api/types.ts';
   import { validateRouteOwnership } from '#lib/routeValidation.ts';
@@ -331,29 +333,44 @@
         {/if}
         {#if vpn.routes.length}
           {#if routeFilterAvailable(vpn.routes)}
-            <RouteGroupFilter routes={vpn.routes} bind:value={groupFilter} />
+            <div class="filter-bar"><RouteGroupFilter routes={vpn.routes} bind:value={groupFilter} /></div>
           {/if}
           {#each groups as group (group.key)}
             <section class="route-group" aria-label={grouped ? t(group.key === 'vpn' ? 'route_group_vpn' : 'route_group_manual') : undefined}>
-              {#if grouped}
+              <!-- The filter already names a single group; repeating it as a heading is noise. -->
+              {#if grouped && groupFilter === 'all'}
                 <h3>{t(group.key === 'vpn' ? 'route_group_vpn' : 'route_group_manual')} <span>{group.routes.length}</span></h3>
               {/if}
               <div class="route-rows">
                 {#each group.routes as route (`${route.kind}:${route.value}`)}
                   <div class="route-row">
-                    <div class="route-value">
-                      <code>{route.value}</code>
-                      {#if isVpnRoute(route)}<span class="vpn-badge" role="img" aria-label={t('route_vpn_badge_label')} title={t('route_vpn_badge_label')}>{t('route_vpn_badge')}</span>{/if}
+                    <div class="route-main">
+                      <div class="route-value">
+                        <code title={route.value}>{route.value}</code>
+                        {#if isVpnRoute(route)}<span class="vpn-badge" role="img" aria-label={t('route_vpn_badge_label')} title={t('route_vpn_badge_label')}>{t('route_vpn_badge')}</span>{/if}
+                      </div>
+                      <span class="route-kind">{route.alias ?? routeKindLabel(route.kind)}</span>
                     </div>
-                    <span>{route.alias ?? routeKindLabel(route.kind)}</span>
                     <div class="row-actions">
-                      {#if isVpnRoute(route)}
-                        <button disabled={busy} title={t('route_keep_help')} onclick={() => changeOrigin(route, 'manual')}>{t('route_keep_action')}</button>
-                      {:else if route.kind === 'network' && manageable.has(route.value)}
-                        <button disabled={busy} title={t('route_manage_help')} onclick={() => changeOrigin(route, 'vpn')}>{t('route_manage_action')}</button>
-                      {/if}
-                      <button disabled={busy} onclick={() => editRoute(route)}>{t('common_edit')}</button>
-                      <button class="danger-text" disabled={busy} onclick={() => (routeToRemove = route)}>{t('common_remove')}</button>
+                      <button class="edit" disabled={busy} onclick={() => editRoute(route)}><Pencil size={13} /> <span>{t('common_edit')}</span></button>
+                      <Menu label={t('route_row_actions', { route: route.value })} title={t('route_row_actions', { route: route.value })}>
+                        {#snippet trigger()}<EllipsisVertical size={16} />{/snippet}
+                        {#if isVpnRoute(route)}
+                          <button class="menu-item" role="menuitem" tabindex="-1" disabled={busy} onclick={() => changeOrigin(route, 'manual')}>
+                            <Pin size={15} /> <span class="item-text">{t('route_keep_action')}<small>{t('route_keep_help')}</small></span>
+                          </button>
+                        {:else if route.kind === 'network' && manageable.has(route.value)}
+                          <button class="menu-item" role="menuitem" tabindex="-1" disabled={busy} onclick={() => changeOrigin(route, 'vpn')}>
+                            <RefreshCw size={15} /> <span class="item-text">{t('route_manage_action')}<small>{t('route_manage_help')}</small></span>
+                          </button>
+                        {/if}
+                        {#if isVpnRoute(route) || (route.kind === 'network' && manageable.has(route.value))}
+                          <div class="menu-separator" role="separator"></div>
+                        {/if}
+                        <button class="menu-item danger-item" role="menuitem" tabindex="-1" disabled={busy} onclick={() => (routeToRemove = route)}>
+                          <Trash2 size={15} /> <span class="item-text">{t('route_remove_action')}</span>
+                        </button>
+                      </Menu>
                     </div>
                   </div>
                 {/each}
@@ -377,7 +394,7 @@
         {#if error}<p class="error" role="alert">{error}</p>{/if}
       </div>
       <footer class="list-footer">
-        <button class="button secondary add-route" disabled={busy} onclick={() => addRoute()}>{t('route_add')}</button>
+        <button class="button secondary add-route" disabled={busy} onclick={() => addRoute()}><Plus size={15} /> {t('route_add')}</button>
         <span></span>
         <button class="button" onclick={onclose}>{t('common_close')}</button>
       </footer>
@@ -426,17 +443,29 @@
   .vpn-note { margin: 0; padding: 0.75rem 1rem; border-radius: 10px; color: var(--ink2); background: var(--sunk); font-size: 0.78rem; line-height: 1.5; }
   .notice { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.75rem; padding: 0.75rem 1rem; border-radius: 10px; background: var(--sunk); }
   .notice p { margin: 0; color: var(--ink2); font-size: 0.8rem; }
-  .route-row { display: grid; grid-template-columns: minmax(0, 1fr) 12rem auto; align-items: center; gap: 1rem; padding: 0.75rem; border-radius: 10px; }
-  .route-row:hover { background: var(--sunk); }
-  .route-row code { overflow: hidden; color: var(--ink); font-size: 0.86rem; text-overflow: ellipsis; white-space: nowrap; }
-  .route-row > span { color: var(--ink3); font-size: 0.8rem; }
-  .row-actions { display: flex; justify-content: flex-end; gap: 0.75rem; white-space: nowrap; }
-  .row-actions button { padding: 0; border: 0; color: var(--acc); background: transparent; font-size: 0.8rem; font-weight: 400; }
-  .row-actions button:hover:not(:disabled) { color: var(--ink); }
-  .row-actions button.danger-text { color: var(--danger); }
+  .filter-bar { display: flex; }
+  .route-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 1rem; padding: 0.6rem 0.5rem 0.6rem 0.75rem; border-radius: 10px; }
+  .route-row:hover, .route-row:focus-within { background: var(--sunk); }
+  .route-main { display: grid; min-width: 0; gap: 0.2rem; }
+  /* The full destination is the point of the row: wrap it, never truncate it. */
+  .route-row code { min-width: 0; color: var(--ink); font-size: 0.86rem; line-height: 1.35; overflow-wrap: anywhere; }
+  .route-kind { color: var(--ink3); font-size: 0.75rem; overflow-wrap: anywhere; }
+  .row-actions { display: flex; align-items: center; gap: 0.25rem; }
+  .row-actions .edit { display: inline-flex; min-height: 2rem; align-items: center; gap: 0.35rem; padding: 0 0.6rem; border: 0; border-radius: 8px; color: var(--ink2); background: transparent; font-size: 0.8rem; font-weight: 400; }
+  .row-actions .edit:hover:not(:disabled) { color: var(--ink); background: var(--card); }
+  .row-actions .edit:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
+  .menu-item { display: flex; min-height: 2rem; align-items: center; gap: 0.7rem; padding: 0.45rem 0.7rem; border: 0; border-radius: 8px; color: var(--ink); background: transparent; font-size: 0.82rem; text-align: left; }
+  .menu-item:hover:not(:disabled), .menu-item:focus-visible { background: var(--sunk); }
+  .menu-item:focus-visible { outline: 2px solid var(--acc); outline-offset: -2px; }
+  .menu-item:disabled { color: var(--ink3); }
+  .menu-item.danger-item { color: var(--danger); }
+  .menu-item :global(svg) { flex: 0 0 auto; align-self: flex-start; margin-top: 0.1rem; }
+  .item-text { display: grid; min-width: 0; gap: 0.15rem; }
+  .item-text small { color: var(--ink3); font-size: 0.72rem; line-height: 1.35; white-space: normal; }
+  .menu-separator { height: 1px; margin: 0.2rem 0.35rem; background: var(--line); }
   .empty-routes { padding: 2rem; border-radius: 10px; background: var(--sunk); text-align: center; }
   .empty-routes p { margin: 0.5rem 0 0; color: var(--ink2); font-size: 0.78rem; }
   .list-footer span { flex: 1; }
-  .list-footer .add-route { border: 1px solid var(--line2); color: var(--ink); }
-  @media (max-width: 640px) { .scrim { padding: 0.75rem; } .dialog { max-height: calc(100vh - 1.5rem); } header, footer, .body, .route-list { padding-inline: 1.25rem; } .route-row { grid-template-columns: 1fr auto; } .route-row > span { grid-column: 1; } .row-actions { grid-column: 2; grid-row: 1 / 3; flex-direction: column; } }
+  .list-footer .button.add-route { display: inline-flex; align-items: center; gap: 0.4rem; border-color: var(--line2); color: var(--ink); }
+  @media (max-width: 640px) { .scrim { padding: 0.75rem; } .dialog { max-height: calc(100vh - 1.5rem); } header, footer, .body, .route-list { padding-inline: 1.25rem; } }
 </style>

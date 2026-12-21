@@ -7,7 +7,8 @@
   // lib/routeSyncReview.ts; the host enforces again that a save never touches a
   // route added by the operator.
   import { onDestroy, onMount } from 'svelte';
-  import { X } from '@lucide/svelte';
+  import { ArrowRightLeft, EllipsisVertical, EyeOff, Pin, Undo2, X } from '@lucide/svelte';
+  import Menu from './Menu.svelte';
   import type { TunnelBoardClient } from '#lib/api/client.ts';
   import type { RouteChangeReview, RouteSyncReview, RouteSyncRow } from '#lib/api/types.ts';
   import { formatDate, formatNumber, formatPlural, t } from '#lib/i18n.ts';
@@ -276,18 +277,31 @@
       {#if choices.ignore.has(item.network)}<span class="chip">{t('route_sync_will_not_suggest')}</span>{/if}
     </span>
     <span class="row-actions">
-      {#if kind === 'withdrawn'}
-        <button disabled={busy} title={t('route_keep_help')} aria-label={rowActionLabel('keep', item.network)} onclick={() => changeOrigin(item.network, 'manual')}>{t('route_keep_action')}</button>
-      {:else}
-        {#if item.type === 'new_conflict' && item.conflict}
-          <button disabled={busy} aria-label={rowActionLabel('transfer', item.network)} onclick={() => (transferRow = item)}>{t('route_sync_transfer')}</button>
+      <Menu label={t('route_sync_row_actions', { network: item.network })} title={t('route_sync_row_actions', { network: item.network })}>
+        {#snippet trigger()}<EllipsisVertical size={16} />{/snippet}
+        {#if kind === 'withdrawn'}
+          <button class="menu-item" role="menuitem" tabindex="-1" disabled={busy} aria-label={rowActionLabel('keep', item.network)} onclick={() => changeOrigin(item.network, 'manual')}>
+            <Pin size={15} /> <span class="item-text">{t('route_keep_action')}<small>{t('route_keep_help')}</small></span>
+          </button>
+        {:else}
+          {#if item.type === 'new_conflict' && item.conflict}
+            <button class="menu-item" role="menuitem" tabindex="-1" disabled={busy} aria-label={rowActionLabel('transfer', item.network)} onclick={() => (transferRow = item)}>
+              <ArrowRightLeft size={15} /> <span class="item-text">{t('route_sync_transfer')}<small>{t('route_sync_conflict', { owner: item.conflict.owner, existing: item.conflict.existing })}</small></span>
+            </button>
+          {/if}
+          <button
+            class="menu-item"
+            role="menuitem"
+            tabindex="-1"
+            disabled={busy}
+            aria-label={rowActionLabel(choices.ignore.has(item.network) ? 'undo' : 'dont_suggest', item.network)}
+            onclick={() => (choices = toggleIgnored(choices, item.network, !choices.ignore.has(item.network)))}
+          >
+            {#if choices.ignore.has(item.network)}<Undo2 size={15} />{:else}<EyeOff size={15} />{/if}
+            <span class="item-text">{choices.ignore.has(item.network) ? t('route_sync_undo') : t('route_sync_dont_suggest')}</span>
+          </button>
         {/if}
-        <button
-          disabled={busy}
-          aria-label={rowActionLabel(choices.ignore.has(item.network) ? 'undo' : 'dont_suggest', item.network)}
-          onclick={() => (choices = toggleIgnored(choices, item.network, !choices.ignore.has(item.network)))}
-        >{choices.ignore.has(item.network) ? t('route_sync_undo') : t('route_sync_dont_suggest')}</button>
-      {/if}
+      </Menu>
     </span>
     {#if transferRow?.network === item.network && item.conflict}
       <div class="transfer-confirm" role="group" aria-label={rowActionLabel('transfer', item.network)}>
@@ -481,9 +495,16 @@
   .chips { display: flex; flex-wrap: wrap; gap: 0.3rem; }
   .chip { padding: 0.08rem 0.45rem; border: 1px solid var(--line); border-radius: 999px; color: var(--ink2); background: var(--paper); font-size: 0.7rem; }
   .chip.warning { border-color: color-mix(in srgb, var(--warn) 45%, var(--line)); color: var(--warn); }
-  .row-actions { display: flex; justify-content: flex-end; gap: 0.7rem; white-space: nowrap; }
-  .row-actions button, .plain button, .restore-all { padding: 0; border: 0; color: var(--acc); background: transparent; font-size: 0.76rem; }
-  .row-actions button:hover:not(:disabled), .plain button:hover:not(:disabled), .restore-all:hover:not(:disabled) { color: var(--ink); }
+  .row-actions { display: flex; justify-content: flex-end; }
+  .menu-item { display: flex; min-height: 2rem; align-items: center; gap: 0.7rem; padding: 0.45rem 0.7rem; border: 0; border-radius: 8px; color: var(--ink); background: transparent; font-size: 0.82rem; text-align: left; }
+  .menu-item:hover:not(:disabled), .menu-item:focus-visible { background: var(--sunk); }
+  .menu-item:focus-visible { outline: 2px solid var(--acc); outline-offset: -2px; }
+  .menu-item:disabled { color: var(--ink3); }
+  .menu-item :global(svg) { flex: 0 0 auto; align-self: flex-start; margin-top: 0.1rem; }
+  .item-text { display: grid; min-width: 0; gap: 0.15rem; }
+  .item-text small { color: var(--ink3); font-size: 0.72rem; line-height: 1.35; white-space: normal; }
+  .plain button, .restore-all { padding: 0; border: 0; color: var(--acc); background: transparent; font-size: 0.76rem; }
+  .plain button:hover:not(:disabled), .restore-all:hover:not(:disabled) { color: var(--ink); }
   details { padding: 0.65rem 0.8rem; border: 1px solid var(--line); border-radius: 10px; }
   summary { display: flex; align-items: baseline; gap: 0.45rem; color: var(--ink); font-size: 0.86rem; font-weight: 500; cursor: pointer; }
   .plain li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.35rem 0.75rem; }
