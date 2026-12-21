@@ -572,10 +572,11 @@ def linux_uninstall_script(*, library_directory: str, prefix: str = "/usr") -> s
     )
     # Per-user cleanup is best effort: a stopped container runtime or an invalid
     # clients.json for one user must neither skip the other users nor abort the
-    # package removal before the routing service is uninstalled. Only the
-    # service uninstall decides the script's exit status.
+    # package removal before the routing service is uninstalled, so its failure
+    # is caught by the ``if``. Everything else stops on error, and the service
+    # uninstall decides the script's exit status.
     return f"""#!/bin/sh
-set -u
+set -eu
 
 case "${{1:-}}" in
   remove|0)

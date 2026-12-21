@@ -217,6 +217,8 @@ class NativePackageMetadataTestCase(unittest.TestCase):
     def test_linux_uninstall_cleanup_runs_only_for_final_removal(self):
         script = linux_uninstall_script(library_directory="lib64")
 
+        # lintian: maintainer-script-ignores-errors without set -e.
+        self.assertTrue(script.startswith("#!/bin/sh\nset -eu\n"))
         self.assertIn('case "${1:-}" in\n  remove|0)', script)
         self.assertIn("getent passwd", script)
         self.assertIn("runuser", script)
