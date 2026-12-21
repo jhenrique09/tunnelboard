@@ -34,9 +34,11 @@
   ]);
   const bundledResources = $derived(report.checks.find((check) => check.id === 'routing_service_resources'));
   const singBoxService = $derived(report.checks.find((check) => check.id === 'sing_box_service'));
+  // These checks only matter when something is wrong; a ready one is noise.
+  const quietWhenReadyIds = new Set(['credential_vault', 'unavailable_page_port']);
   const visibleChecks = $derived(report.checks.filter((check) =>
     !hiddenCheckIds.has(check.id) &&
-    (check.id !== 'credential_vault' || check.status !== 'ready')
+    !(quietWhenReadyIds.has(check.id) && check.status === 'ready')
   ));
   const routeOverlaps = $derived.by(() => {
     const reported = report.checks.find((check) => check.id === 'vpn_route_networks')?.details.overlaps;
