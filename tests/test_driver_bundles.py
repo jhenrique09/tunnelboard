@@ -87,7 +87,7 @@ class DriverBundlesTestCase(unittest.TestCase):
                 commit="b" * 40,
             )
 
-    def build(self, runtime=None, kinds=("openvpn",), config_digest=None):
+    def build(self, runtime=None, kinds=("openvpn",), config_digest=None, manifest_digest=None):
         for kind in kinds:
             if kind == kinds[0]:
                 self.prepare_sources(kind)
@@ -112,11 +112,26 @@ class DriverBundlesTestCase(unittest.TestCase):
                     }
                     for index, reference in enumerate(references)
                 ]
-                encoded = json.dumps(manifest).encode()
+                documents = {"manifest.json": manifest}
+                if manifest_digest is not None:
+                    documents["index.json"] = {
+                        "schemaVersion": 2,
+                        "manifests": [
+                            {
+                                "digest": "sha256:" + manifest_digest(index),
+                                "annotations": {
+                                    "io.containerd.image.name": "docker.io/" + reference
+                                },
+                            }
+                            for index, reference in enumerate(references)
+                        ],
+                    }
                 with tarfile.open(archive, "w") as bundle:
-                    member = tarfile.TarInfo("manifest.json")
-                    member.size = len(encoded)
-                    bundle.addfile(member, io.BytesIO(encoded))
+                    for name, document in documents.items():
+                        encoded = json.dumps(document).encode()
+                        member = tarfile.TarInfo(name)
+                        member.size = len(encoded)
+                        bundle.addfile(member, io.BytesIO(encoded))
             return subprocess.CompletedProcess(command, 0, "", "")
 
         def build_local_image(driver, *_arguments, base=None, **_options):
@@ -196,6 +211,27 @@ class DriverBundlesTestCase(unittest.TestCase):
 
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
         self.assertTrue(all("config_image_id" not in image for image in manifest["images"]))
+
+    def test_a_classic_store_build_records_the_manifest_digest_from_the_archive(self):
+        # The classic store reports the configuration digest as the image ID, while
+        # a containerd-store engine reports the manifest digest after loading.
+        manifest_path, _commands, _built, _base = self.build(
+            config_digest=lambda index: f"{index + 1:x}" + "a" * 63,
+            manifest_digest=lambda index: f"{index + 1:x}" + "d" * 63,
+        )
+
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        self.assertEqual(
+            [entry.accepted_image_ids for entry in parse_catalogue(manifest).values()],
+            [
+                (f"sha256:{index:x}" + "d" * 63, f"sha256:{index:x}" + "a" * 63)
+                for index in (1, 2)
+            ],
+        )
+
+    def test_an_invalid_archive_index_digest_is_refused(self):
+        with self.assertRaisesRegex(TunnelBoardError, "index is invalid"):
+            self.build(manifest_digest=lambda _index: "not-a-digest")
 
     def test_an_archive_that_does_not_name_every_image_is_refused(self):
         with patch(

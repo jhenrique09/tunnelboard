@@ -168,6 +168,53 @@ def archive_config_digests(
     return digests
 
 
+def archive_manifest_digests(
+    archive: Path, references: Sequence[str]
+) -> dict[str, str]:
+    """The manifest digest of each saved image that the archive's OCI index names.
+
+    A containerd-store engine identifies a loaded image by this digest. An engine
+    with the classic store writes it into the archive but never reports it as the
+    image ID, so a release built there can only learn it from the archive. An
+    archive without an OCI index, such as Podman's docker-archive, names none.
+    """
+    try:
+        with tarfile.open(archive, "r:") as bundle:
+            if "index.json" not in bundle.getnames():
+                return {}
+            member = bundle.getmember("index.json")
+            if not member.isfile() or member.size > MAX_ARCHIVE_MANIFEST_BYTES:
+                raise TunnelBoardError("saved image archive index is invalid")
+            stream = bundle.extractfile(member)
+            if stream is None:
+                raise TunnelBoardError("saved image archive index is invalid")
+            document = json.loads(stream.read())
+    except (OSError, KeyError, tarfile.TarError, UnicodeError, json.JSONDecodeError) as error:
+        raise TunnelBoardError("saved image archive index is unreadable") from error
+    descriptors = document.get("manifests") if isinstance(document, dict) else None
+    if not isinstance(descriptors, list):
+        raise TunnelBoardError("saved image archive index is invalid")
+    digests: dict[str, str] = {}
+    for descriptor in descriptors:
+        if not isinstance(descriptor, dict):
+            raise TunnelBoardError("saved image archive index is invalid")
+        annotations = descriptor.get("annotations")
+        name = (
+            annotations.get("io.containerd.image.name")
+            if isinstance(annotations, dict)
+            else None
+        )
+        if not isinstance(name, str):
+            continue
+        for reference in references:
+            if name == reference or name.endswith("/" + reference):
+                digest = normalize_image_id(descriptor.get("digest"))
+                if digest is None:
+                    raise TunnelBoardError("saved image archive index is invalid")
+                digests[reference] = digest
+    return digests
+
+
 def build_driver_bundles(
     *,
     root: Path,
@@ -240,11 +287,15 @@ def build_driver_bundles(
         if saved.returncode != 0 or not raw_archive.is_file():
             message = (saved.stderr or saved.stdout or "image save failed").strip()
             raise TunnelBoardError(message)
-        configs = archive_config_digests(
-            raw_archive, [image["reference"] for image in images]
-        )
+        references = [image["reference"] for image in images]
+        configs = archive_config_digests(raw_archive, references)
+        manifests = archive_manifest_digests(raw_archive, references)
         for image in images:
             config_id = normalize_image_id(configs[image["reference"]])
+            if config_id == image["image_id"]:
+                # Built on a classic store, which reports the configuration digest.
+                # The operator's engine may report the manifest digest instead.
+                image["image_id"] = manifests.get(image["reference"], config_id)
             if config_id is not None and config_id != image["image_id"]:
                 image["config_image_id"] = config_id
         archive_name = archive_name_for(image_platform)
