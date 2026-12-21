@@ -40,6 +40,11 @@ func loadCatalogues() map[string]map[string]string {
 		if err := json.Unmarshal(raw, &catalogue); err != nil {
 			panic(fmt.Sprintf("invalid unavailable-page catalogue %s: %v", locale, err))
 		}
+		for _, key := range []string{"document_title", "badge", "badge_progress", "title", "action_label", "requested", "retry", "automatic", "footer", "plain"} {
+			if catalogue[key] == "" {
+				panic(fmt.Sprintf("unavailable-page catalogue %s misses %s", locale, key))
+			}
+		}
 		for reason := range Reasons {
 			if catalogue["lead_"+reason] == "" || catalogue["action_"+reason] == "" {
 				panic(fmt.Sprintf("unavailable-page catalogue %s misses reason %s", locale, reason))
@@ -52,8 +57,18 @@ func loadCatalogues() map[string]map[string]string {
 
 type view struct {
 	Lang, DocumentTitle, Badge, Title, Lead, Action string
+	ActionLabel, Tone                               string
 	RequestedLabel, Requested, Retry, Automatic     string
 	Footer, Nonce                                   string
+}
+
+// tone sets the page's accent: a connection already on its way needs only
+// patience, every other reason needs the operator.
+func tone(reason string) string {
+	if reason == "starting" || reason == "reconnecting" {
+		return "progress"
+	}
+	return "attention"
 }
 
 // pageRequest is what one response needs to know about the parked request.
@@ -86,10 +101,17 @@ func writeResponse(writer io.Writer, request *http.Request, page pageRequest) er
 	switch {
 	case strings.Contains(accept, "text/html") || (accept == "" && request.Method == http.MethodGet && request.Header.Get("Sec-Fetch-Mode") == "navigate"):
 		contentType = "text/html; charset=utf-8"
+		pageTone := tone(page.reason)
+		badge := catalogue["badge"]
+		if pageTone == "progress" {
+			badge = catalogue["badge_progress"]
+		}
 		if err := pageTemplate.Execute(&body, view{
 			Lang:           page.locale,
 			DocumentTitle:  catalogue["document_title"],
-			Badge:          catalogue["badge"],
+			Badge:          badge,
+			Tone:           pageTone,
+			ActionLabel:    catalogue["action_label"],
 			Title:          text(catalogue, "title", page.connection),
 			Lead:           text(catalogue, "lead_"+page.reason, page.connection),
 			Action:         text(catalogue, "action_"+page.reason, page.connection),

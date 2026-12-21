@@ -273,7 +273,7 @@ func TestParkedWebRequestsReceiveThePageAndOtherPortsAreRefused(t *testing.T) {
 		t.Fatalf("unexpected response headers: %d %#v", response.StatusCode, response.Header)
 	}
 	page := string(body)
-	for _, expected := range []string{`lang="pt-BR"`, "Este endereço usa a VPN customer-a", "código de uso único", "internal.example.org", "Tentar novamente"} {
+	for _, expected := range []string{`lang="pt-BR"`, "Este endereço usa a VPN “customer-a”", "código de uso único", "internal.example.org", "Tentar novamente"} {
 		if !strings.Contains(page, expected) {
 			t.Fatalf("page misses %q", expected)
 		}
