@@ -632,7 +632,10 @@ Desktop artifacts are built only from the hash-locked environment in
 `desktop` and `packaging` extras, including transitive ones and the build backends,
 by version and SHA-256 for every desktop target. Install it with
 `python scripts/install-locked-build-environment.py` in the interpreter that builds;
-`build-desktop.py` refuses to run when the environment differs. pywebview, whose
+`build-desktop.py` refuses to run when the environment differs, including when it
+holds a package the lock does not name. Use a fresh virtual environment: a hosted
+interpreter can ship packages of its own (the macOS one on GitHub runners carries
+`certifi`), and the release workflows build in one for that reason. pywebview, whose
 pinned git commit cannot carry a hash, and the project itself are installed without
 dependencies and without build isolation. Development installs and validation jobs
 keep `pip install -e`. After changing a pin in those extras, regenerate the lock

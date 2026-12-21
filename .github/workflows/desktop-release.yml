@@ -210,7 +210,21 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: Invoke-WebRequest 'https://go.microsoft.com/fwlink/p/?LinkId=2124703' -OutFile "$env:RUNNER_TEMP\MicrosoftEdgeWebview2Setup.exe"
-      # Artifacts are built only from the hash-locked environment (decision D5).
+      # Artifacts are built only from the hash-locked environment (decision D5),
+      # installed into a fresh virtual environment: a hosted interpreter can ship
+      # packages of its own (the macOS one carries certifi), which the build refuses.
+      - name: Create a clean build virtual environment
+        shell: python
+        run: |
+          import os
+          import venv
+          from pathlib import Path
+
+          environment = Path(os.environ["RUNNER_TEMP"]) / "tunnelboard-build-venv"
+          venv.create(environment, clear=True, with_pip=True)
+          scripts = environment / ("Scripts" if os.name == "nt" else "bin")
+          with open(os.environ["GITHUB_PATH"], "a", encoding="utf-8") as path:
+              path.write(f"{scripts}\n")
       - run: python scripts/install-locked-build-environment.py
       - run: npm --prefix web ci
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2

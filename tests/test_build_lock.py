@@ -119,9 +119,14 @@ class BuildLockTest(unittest.TestCase):
                 versions["alpha"] = "1.0.0"
                 build_lock.verify_locked_environment(root)
 
+                self.assertNotIn("virtual environment", str(raised.exception))
                 installed.add("unreviewed-package")
-                with self.assertRaisesRegex(TunnelBoardError, "unreviewed-package \\(not in the lock\\)"):
+                with self.assertRaisesRegex(
+                    TunnelBoardError, "unreviewed-package \\(not in the lock\\)"
+                ) as raised:
                     build_lock.verify_locked_environment(root)
+                # Installing over the environment cannot remove a package.
+                self.assertIn("in a new virtual environment", str(raised.exception))
                 installed.discard("unreviewed-package")
 
             with (
@@ -139,6 +144,15 @@ class BuildLockTest(unittest.TestCase):
                 self.assertNotIn('pip install -e ".[desktop,packaging]"', workflow)
                 self.assertEqual(
                     workflow.count("scripts/install-locked-build-environment.py"), 2
+                )
+                # The hosted interpreter can carry packages of its own (certifi
+                # on macOS), so the artifact jobs install the lock into a fresh
+                # virtual environment placed first on PATH.
+                package = workflow.split("\n  rpm-package:\n", 1)[0]
+                create = package.index("venv.create(")
+                self.assertIn('os.environ["GITHUB_PATH"]', package[create:])
+                self.assertLess(
+                    create, package.index("python scripts/install-locked-build-environment.py")
                 )
         validation = (WORKFLOWS / "desktop-validate.yml").read_text(encoding="utf-8")
         self.assertIn('pip install -e ".[browser,desktop,dev,packaging]"', validation)

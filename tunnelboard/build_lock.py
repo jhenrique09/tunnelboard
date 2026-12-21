@@ -178,7 +178,8 @@ def verify_locked_environment(root: Path) -> None:
         if not _same_version(installed, entry.version):
             problems.append(f"{entry.name} {installed or 'missing'} (locked {entry.version})")
     # A package the lock does not name reaches the artifact unreviewed.
-    for extra in sorted(_installed_distributions() - locked_names):
+    unlocked = sorted(_installed_distributions() - locked_names)
+    for extra in unlocked:
         problems.append(f"{extra} (not in the lock)")
     expected = _COMMIT_RE.search(
         pywebview_requirement((root / "pyproject.toml").read_text(encoding="utf-8"))
@@ -187,10 +188,13 @@ def verify_locked_environment(root: Path) -> None:
     if expected is not None and commit != expected.group(1):
         problems.append(f"pywebview {commit or 'not from the pinned commit'}")
     if problems:
+        # The installer never removes packages, so an extra one needs a fresh
+        # virtual environment rather than another install over this one.
+        where = " in a new virtual environment" if unlocked else ""
         raise TunnelBoardError(
             "the build environment differs from "
             f"{LOCK_RELATIVE_PATH.as_posix()}: {', '.join(problems)}; "
-            f"run {INSTALL_COMMAND}"
+            f"run {INSTALL_COMMAND}{where}"
         )
 
 
