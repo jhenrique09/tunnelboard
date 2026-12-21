@@ -357,6 +357,12 @@ def _deduplicate_regular_files(root: Path) -> None:
                 ) from error
 
 
+def _is_executable_content(path: Path) -> bool:
+    with path.open("rb") as stream:
+        magic = stream.read(4)
+    return magic == b"\x7fELF" or magic.startswith(b"#!")
+
+
 def stage_linux_tree(
     *,
     root: Path,
@@ -385,12 +391,16 @@ def stage_linux_tree(
             )
     if package_format == "deb":
         for candidate in app.rglob("*"):
-            if (
-                candidate.is_file()
-                and not candidate.is_symlink()
-                and (candidate.suffix == ".so" or ".so." in candidate.name)
-            ):
+            if not candidate.is_file() or candidate.is_symlink():
+                continue
+            if candidate.suffix == ".so" or ".so." in candidate.name:
                 candidate.chmod(0o644)
+                continue
+            mode = candidate.stat().st_mode & 0o7777
+            if mode & 0o111 and not _is_executable_content(candidate):
+                # Collected data such as icon themes can arrive executable; the
+                # kernel can run only an ELF image or a script anyway.
+                candidate.chmod(mode & ~0o111)
     write_json(
         app / PACKAGE_INFO_FILENAME,
         package_info_document(

@@ -493,6 +493,39 @@ class NativePackagePayloadTestCase(unittest.TestCase):
         packaged = destination / "usr/lib/tunnelboard/_internal/libexample.so.1"
         self.assertEqual(packaged.stat().st_mode & 0o777, 0o644)
 
+    def test_debian_staging_keeps_execute_bits_only_on_programs(self):
+        internal = self.bundle / "_internal"
+        files = {
+            "share/icons/example/scalable/example.svg": (b"<svg/>", 0o755, 0o644),
+            "share/icons/example/AUTHORS": (b"authors", 0o775, 0o664),
+            "helper.sh": (b"#!/bin/sh\nexit 0\n", 0o755, 0o755),
+            "helper": (b"\x7fELF\x02\x01\x01", 0o755, 0o755),
+            "data.bin": (b"\x7fEL", 0o644, 0o644),
+        }
+        for relative, (content, mode, _expected) in files.items():
+            path = internal / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(content)
+            path.chmod(mode)
+        destination = self.root / "deb-rootfs"
+
+        stage_linux_tree(
+            root=ROOT,
+            bundle=self.bundle,
+            destination=destination,
+            package_format="deb",
+            version="1.2.3",
+            target="linux-x86_64",
+            source_commit="a" * 40,
+        )
+
+        packaged = destination / "usr/lib/tunnelboard"
+        for relative, (content, _mode, expected) in files.items():
+            with self.subTest(relative=relative):
+                path = packaged / "_internal" / relative
+                self.assertEqual(path.stat().st_mode & 0o777, expected)
+                self.assertEqual(path.read_bytes(), content)
+
     def test_rpm_staging_preserves_shared_library_execute_bits_for_provides(self):
         library = self.bundle / "_internal/libexample.so.1"
         library.write_bytes(b"shared library")
