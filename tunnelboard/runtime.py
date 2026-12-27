@@ -76,6 +76,7 @@ class RuntimeFailure:
     state: RuntimeState
     message: str
     provider: str
+    remediation: str | None = None
 
 
 @dataclass(frozen=True)
@@ -87,6 +88,7 @@ class RuntimeAvailability:
     provider: str | None
     message: str
     remediation: str | None
+    remediation_code: str = "prerequisite.runtime.remediation"
 
     @property
     def ready(self) -> bool:
@@ -101,7 +103,7 @@ class RuntimeAvailability:
             "message_arguments": {},
             "fallback": self.message,
             "remediation_code": (
-                "prerequisite.runtime.remediation" if self.remediation else None
+                self.remediation_code if self.remediation else None
             ),
             "remediation_fallback": self.remediation,
             "ready": self.ready,
@@ -122,6 +124,18 @@ class RuntimeProbeError(TunnelBoardError):
     def __init__(self, state: RuntimeState, message: str) -> None:
         self.state = state
         super().__init__(message)
+
+
+class PodmanSocketError(RuntimeProbeError):
+    """Podman works, but the API socket its Compose provider connects to is off."""
+
+    REMEDIATION = "systemctl --user enable --now podman.socket"
+
+    def __init__(self) -> None:
+        super().__init__(
+            "stopped",
+            f"the Podman API socket is not running; run `{self.REMEDIATION}`",
+        )
 
 
 class RuntimeUnavailableError(TunnelBoardError):
@@ -515,6 +529,26 @@ def inspect_docker(executable: str, runner: Runner = default_runner) -> RuntimeA
     )
 
 
+def _podman_socket_missing(host: object, compose_output: str) -> bool:
+    """Whether Compose would connect to a local Podman socket nobody listens on.
+
+    Docker Compose reaches Podman only through that socket, which distributions leave
+    off, while podman-compose runs Podman itself. The path is tested here because
+    Podman reports the socket as existing even when it does not.
+    """
+    if (
+        not isinstance(host, dict)
+        or host.get("serviceIsRemote") is not False
+        or "docker compose" not in compose_output.lower()
+        or os.environ.get("DOCKER_HOST")
+        or os.environ.get("CONTAINER_HOST")
+    ):
+        return False
+    remote = host.get("remoteSocket")
+    path = remote.get("path") if isinstance(remote, dict) else None
+    return isinstance(path, str) and not Path(path.removeprefix("unix://")).is_socket()
+
+
 def inspect_podman(executable: str, runner: Runner = default_runner) -> RuntimeAdapter:
     info_result = runner([executable, "info", "--format", "json"])
     if info_result.returncode != 0:
@@ -547,6 +581,8 @@ def inspect_podman(executable: str, runner: Runner = default_runner) -> RuntimeA
             (compose.stderr or "Podman Compose provider is unavailable").strip(),
         )
     host = info.get("host", {}) if isinstance(info, dict) else {}
+    if _podman_socket_missing(host, compose.stdout or ""):
+        raise PodmanSocketError()
     client = version_data.get("Client", {}) if isinstance(version_data, dict) else {}
     server = version_data.get("Server", {}) if isinstance(version_data, dict) else {}
     fallback_version = version_data.get("Version") if isinstance(version_data, dict) else None
@@ -599,6 +635,7 @@ def resolve_runtime(preference: str = "auto", runner: Runner = default_runner) -
                     error.state,
                     message,
                     _provider_hint(kind, message, executable),
+                    getattr(error, "REMEDIATION", None),
                 )
             )
         except TunnelBoardError as error:
@@ -628,6 +665,18 @@ def inspect_runtime_availability(
         if any(failure.state == "stopped" for failure in installed):
             selected = next(failure for failure in installed if failure.state == "stopped")
             label = "OrbStack" if selected.provider == "orbstack" else selected.kind.title()
+            if selected.remediation is not None:
+                return (
+                    RuntimeAvailability(
+                        "stopped",
+                        selected.kind,
+                        selected.provider,
+                        f"{label} is installed, but its API socket is not running.",
+                        f"Run `{selected.remediation}`, then check again.",
+                        "prerequisite.runtime.podman_socket",
+                    ),
+                    None,
+                )
             return (
                 RuntimeAvailability(
                     "stopped",

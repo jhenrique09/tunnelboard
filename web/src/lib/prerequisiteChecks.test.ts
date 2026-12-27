@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CheckResult } from './api/types';
 import { applyLocale, t } from './i18n';
 import {
+  runtimeRemediation,
   prerequisiteCheckMessage,
   prerequisiteCheckRemediation,
   prerequisiteCheckTitle
@@ -43,6 +44,16 @@ describe('prerequisite check wording', () => {
     expect(prerequisiteCheckRemediation(routes)).toBe(t('prerequisite_networks_not_checked_remediation'));
     expect(prerequisiteCheckMessage(check('tun_network', 'incompatible'), 0)).toBe(t('prerequisite_tun_conflict'));
     expect(prerequisiteCheckMessage(check('vpn_route_networks', 'warning'), 2)).toContain('2');
+  });
+
+  it('tells the operator how to start the Podman socket', () => {
+    browserGlobals();
+    applyLocale('en');
+    const code = 'prerequisite.runtime.podman_socket';
+    expect(runtimeRemediation(code)).toContain('systemctl --user enable --now podman.socket');
+    expect(prerequisiteCheckRemediation(check('container_runtime', 'stopped', { remediation_code: code })))
+      .toBe(runtimeRemediation(code));
+    expect(runtimeRemediation('prerequisite.runtime.remediation')).toBe(t('prerequisite_runtime_remediation'));
   });
 
   it('names the help page port check and its binding', () => {

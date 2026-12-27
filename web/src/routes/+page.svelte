@@ -26,6 +26,7 @@
   import { credentialSaveNotices } from '#lib/vpnTypes.ts';
   import { unsupportedHostRouting } from '#lib/backendNotices.ts';
   import { applyLocale, formatMessage, formatPlural, t, type MessageId } from '#lib/i18n.ts';
+  import { runtimeRemediation } from '#lib/prerequisiteChecks.ts';
   import { initializeTheme } from '#lib/theme.ts';
   import { hasOpenDialog } from '#lib/dialogFocus.ts';
   import { DashboardState, serviceStateFrom } from '#lib/dashboard/dashboardState.svelte.ts';
@@ -334,7 +335,7 @@
                   ? t('page_runtime_not_running')
                   : t('error_runtime_unavailable')}
               </strong>
-              <p>{t('page_runtime_unavailable_description')}</p>
+              <p>{runtimeRemediation(dashboard.containerRuntime.remediation_code)}</p>
             </div>
             <button class="button secondary" disabled={dashboard.refreshingVpns} onclick={() => statusSync.refreshVpns(true)}>
               {t('prerequisite_check_again')}

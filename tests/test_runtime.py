@@ -2,6 +2,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 import json
+import os
+import socket
 import subprocess
 import tempfile
 import unittest
@@ -149,6 +151,58 @@ class RuntimeAdapterTestCase(unittest.TestCase):
         )
         with self.assertRaisesRegex(TunnelBoardError, "no compose provider"):
             inspect_podman("podman", runner)
+
+    def test_podman_with_docker_compose_requires_its_api_socket(self):
+        def inspect(socket_path, compose="Docker Compose version 2.26.1-4\n", remote=False):
+            runner = FakeRunner(
+                {
+                    ("info", "--format", "json"): response(
+                        [],
+                        json.dumps(
+                            {
+                                "host": {
+                                    "serviceIsRemote": remote,
+                                    # Podman 5.4 says so with or without the socket.
+                                    "remoteSocket": {"path": socket_path, "exists": True},
+                                }
+                            }
+                        ),
+                    ),
+                    ("version", "--format", "json"): response(
+                        [], json.dumps({"Client": {"Version": "5.4.2"}})
+                    ),
+                    ("compose", "version"): response([], compose),
+                }
+            )
+            with patch.dict(os.environ):
+                os.environ.pop("DOCKER_HOST", None)
+                os.environ.pop("CONTAINER_HOST", None)
+                return inspect_podman("podman", runner)
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = str(Path(directory) / "podman.sock")
+            with self.assertRaises(RuntimeProbeError) as raised:
+                inspect(path)
+            self.assertEqual(raised.exception.state, "stopped")
+            # podman-compose runs Podman itself, and a machine's socket is not local.
+            self.assertEqual(inspect(path, "podman-compose version 1.6.0\n").kind, "podman")
+            self.assertEqual(inspect(path, remote=True).kind, "podman")
+            with socket.socket(socket.AF_UNIX) as listener:
+                listener.bind(path)
+                self.assertEqual(inspect(path).kind, "podman")
+                self.assertEqual(inspect(f"unix://{path}").kind, "podman")
+
+        failure = RuntimeFailure(
+            "podman", "stopped", "off", "podman", raised.exception.REMEDIATION
+        )
+
+        def unavailable(_preference):
+            raise RuntimeUnavailableError((failure,))
+
+        availability, _runtime = inspect_runtime_availability("auto", unavailable)
+        document = availability.to_dict()
+        self.assertEqual(document["remediation_code"], "prerequisite.runtime.podman_socket")
+        self.assertIn("podman.socket", document["remediation_fallback"])
 
     def test_runtime_commands_use_selected_executable(self):
         adapter = RuntimeAdapter("podman", "/opt/bin/podman", "podman")

@@ -59,8 +59,15 @@ export function prerequisiteCheckMessage(check: CheckResult, routeOverlapCount: 
   return t('prerequisite_check_state', { state: check.status });
 }
 
+/** What to do about an unavailable container engine, from the code its status carries. */
+export function runtimeRemediation(code: unknown): string {
+  return code === 'prerequisite.runtime.podman_socket'
+    ? t('prerequisite_runtime_podman_socket')
+    : t('prerequisite_runtime_remediation');
+}
+
 export function prerequisiteCheckRemediation(check: CheckResult): string {
-  if (check.id === 'container_runtime') return t('prerequisite_runtime_remediation');
+  if (check.id === 'container_runtime') return runtimeRemediation(check.details.remediation_code);
   if (check.id === 'routing_service_resources') return t('prerequisite_routing_resources_remediation');
   if ((check.id === 'tun_network' || check.id === 'vpn_route_networks') && check.status === 'not_checked') {
     return t('prerequisite_networks_not_checked_remediation');
