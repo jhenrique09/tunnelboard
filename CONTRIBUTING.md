@@ -107,7 +107,8 @@ before writing code.
 - The unavailable-destination page parks a connection only under a live, expiring
   lease from the application, answers only ports 80 and 443 for that connection's
   routes, issues certificates only for routed names, and has its certificate
-  trusted only in the user domain after an explicit operator action.
+  trusted in the user domain and, on Linux, in the system store by the routing
+  service installer the operator approved.
 
 ## Validation
 

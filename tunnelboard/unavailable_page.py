@@ -8,7 +8,8 @@ positions. This module only reports, under a short lease, which connections are
 not healthy and why, and trusts the authority for HTTPS in the user's own trust
 store: the login keychain on macOS, the browsers' databases on Linux
 (`unavailable_page_linux.py`), and the user's root store on Windows
-(`unavailable_page_windows.py`). Without a renewed lease the service returns every
+(`unavailable_page_windows.py`). On Linux the service installer also adds it to the
+system's store. Without a renewed lease the service returns every
 selector to its connection, so a closed or crashed application leaves the previous
 behavior.
 """

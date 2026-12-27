@@ -36,6 +36,7 @@ SEMVER_RE = re.compile(
 LINUX_TARGETS = frozenset({"linux-x86_64", "linux-arm64"})
 DEBIAN_DEPENDENCIES = (
     "libc6",
+    "ca-certificates",
     "gir1.2-ayatanaappindicator3-0.1",
     "gir1.2-gtk-3.0",
     "gir1.2-webkit2-4.1",
@@ -47,6 +48,7 @@ DEBIAN_DEPENDENCIES = (
 )
 DEBIAN_RECOMMENDATIONS = ("systemd-resolved",)
 RPM_DEPENDENCIES = (
+    "ca-certificates",
     "gtk3",
     "webkit2gtk4.1",
     # Holds the D-Bus introspection data the tray icon needs; nothing else is sure to

@@ -3,10 +3,12 @@
 
 """Trust the unavailable page's authority in the browsers of one Linux user.
 
-Linux has no per-user trust store every program reads. Chrome and the browsers
-built on it read the user's shared NSS database, and Firefox keeps one database per
-profile, so the authority is added to those. Nothing is written outside the user's
-home directory and no administrator rights are involved.
+The routing service installer adds the authority to the system's store, which not
+every browser reads: on Debian, Chrome and Firefox only use their own databases, and
+packaged browsers may see neither. Chrome and the browsers built on it read the
+user's shared NSS database, and Firefox keeps one database per profile, so the
+authority is added to those too. Nothing here is written outside the user's home
+directory and no administrator rights are involved.
 """
 
 from __future__ import annotations
@@ -43,6 +45,13 @@ FIREFOX_PROFILES = (
     ".var/app/org.mozilla.firefox/.mozilla/firefox/*",
     ".var/app/org.mozilla.firefox/config/mozilla/firefox/*",
     "snap/firefox/common/.mozilla/firefox/*",
+    # Browsers built on Firefox keep the same kind of profile in their own folders.
+    *(
+        f"{root}{folder}/*"
+        for root in ("", ".var/app/*/")
+        for folder in (".librewolf", ".waterfox", ".zen", ".floorp")
+    ),
+    ".config/librewolf/librewolf/*",
 )
 # Entries sharing the authority's name are removed one at a time.
 MAX_ENTRIES = 16

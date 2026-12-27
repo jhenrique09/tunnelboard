@@ -29,7 +29,7 @@ from .process import run
 
 
 SERVICE_PROTOCOL_VERSION = 1
-SERVICE_VERSION = "23"
+SERVICE_VERSION = "24"
 MAX_MESSAGE_BYTES = 2 * 1024 * 1024
 MAX_EXECUTABLE_BYTES = 256 * 1024 * 1024
 INSTALL_STAGING_ROOT = Path("/private/tmp") if platform.system() == "Darwin" else None

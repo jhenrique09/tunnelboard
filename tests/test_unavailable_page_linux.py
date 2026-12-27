@@ -94,6 +94,20 @@ class LinuxTrustTestCase(unittest.TestCase):
         for database in (self.shared, profile):
             self.assertEqual([trust for _der, trust in self.certutil.databases[database]], ["C,,"])
 
+    def test_browsers_built_on_firefox_are_reached_in_their_own_folders(self):
+        profiles = [
+            self.profile(name)
+            for name in (
+                ".librewolf/abc.default",
+                ".config/librewolf/librewolf/abc.default",
+                ".zen/abc.default",
+                ".var/app/net.waterfox.waterfox/.waterfox/abc.default",
+            )
+        ]
+        self.trust.install(self.settings)
+        for profile in profiles:
+            self.assertEqual([trust for _der, trust in self.certutil.databases[profile]], ["C,,"])
+
     def test_ensuring_trust_also_reaches_a_later_firefox_profile(self):
         self.assertEqual(self.trust.ensure(self.settings), "installed")
         profile = self.profile()

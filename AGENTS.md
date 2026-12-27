@@ -121,8 +121,9 @@ evidence; it belongs to the future desktop shell, under its own review.
   refuses everything else. Its certificate authority key stays readable only by the
   routing service, it issues leaf certificates only for routed names and addresses
   (plus the reserved probe name, through the protected service channel only), and
-  its trust is installed only in the user domain. The application configures that
-  trust when the routing service the operator installed comes up, never overrides a
+  its trust is installed in the user domain and, on Linux, also in the system store
+  by the elevated service installer, never by the sandboxed service; uninstalling the
+  service removes it. The application configures the user's trust when the routing service the operator installed comes up, never overrides a
   confirmation the system shows, and does not ask again once the operator refused
   until the service is installed anew.
 - Prerequisite checks are read-only by default. Deep runtime probes and sing-box

@@ -12,7 +12,7 @@ import (
 )
 
 const ProtocolVersion = 1
-const ServiceVersion = "23"
+const ServiceVersion = "24"
 
 var (
 	Commit         = "unknown"

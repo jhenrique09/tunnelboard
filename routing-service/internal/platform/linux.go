@@ -204,7 +204,14 @@ func InstallService(options InstallOptions) (resultErr error) {
 			return err
 		}
 	}
-	return waitForService(layout, marker, 15*time.Second)
+	if err := waitForService(layout, marker, 15*time.Second); err != nil {
+		return err
+	}
+	// Routing works without the certificate, so a failure here must not undo it.
+	if err := trustPageAuthority(layout.Endpoint); err != nil {
+		fmt.Fprintln(os.Stderr, "Warning: the help page certificate was not added to the system:", err)
+	}
+	return nil
 }
 
 func UninstallService(owner string) error {
@@ -247,6 +254,9 @@ func uninstallService(owner string, enforceOwner bool) error {
 	}
 	if err := NewResolver().Clear(); err != nil {
 		return err
+	}
+	if err := removeSystemAuthority(systemTrustStores); err != nil {
+		fmt.Fprintln(os.Stderr, "Warning: the help page certificate may still be trusted by the system:", err)
 	}
 	if err := os.RemoveAll(linuxRoot); err != nil {
 		return err

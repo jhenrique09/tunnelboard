@@ -36,8 +36,8 @@ const (
 
 // Authority is the per-installation certificate authority of the page. Its key
 // never leaves the protected service directory; only the certificate is returned
-// to the application, which asks the operator to trust it for SSL in the user's
-// own keychain.
+// to the application, which trusts it for SSL in the user's own store, and to the
+// Linux installer, which adds it to the system's store.
 type Authority struct {
 	directory string
 	now       func() time.Time

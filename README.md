@@ -197,8 +197,8 @@ connection is back.
 - HTTPS uses a per-installation ECDSA certificate authority whose private key is
   readable only by the routing service. Leaf certificates last 24 hours and are
   issued only for names and addresses routed through a parked connection.
-- The application trusts that authority, for websites only and for the current user
-  only, right after it installs or updates the routing service and whenever it finds
+- The application trusts that authority, for websites only and in the current user's
+  own store, right after it installs or updates the routing service and whenever it finds
   the service up without that trust. A refusal is remembered until the routing
   service is removed and installed again. Removing the service or preparing an
   uninstall removes the trust. Without it, HTTPS websites keep showing a connection
@@ -208,19 +208,25 @@ connection is back.
   administrator approval can skip. Uninstalling the Windows package without
   preparing the uninstall first leaves the authority in that store, but its private
   key is deleted with the service.
-- On Linux there is no such confirmation. The authority is added to the current
-  user's shared NSS database, which Chrome, Chromium, Edge, and Brave read, and to
-  each Firefox profile, including one created while TunnelBoard is running. Reopen a
-  browser that was already open. A Firefox profile with a primary password refuses
-  the change and keeps showing a certificate warning. Command-line tools do not
-  trust the certificate. This needs `certutil`, which the native packages install.
-  Removing the package removes the trust.
+- On Linux there is no such confirmation. The routing service installer also adds the
+  authority to the system's certificate store, so it is trusted by every user and by
+  every program that reads that store, including command-line tools. On Fedora that
+  covers the browsers too. On Debian and Ubuntu, Chrome and Firefox do not read it, so
+  they are covered only for users who run TunnelBoard.
+- For those browsers the application adds the authority to the current user's shared
+  NSS database, which Chrome, Chromium, Edge, and Brave read, and to each profile of
+  Firefox, LibreWolf, Waterfox, Zen, and Floorp, including one created while
+  TunnelBoard is running. This needs `certutil`, which the native packages install.
+  Reopen a browser that was already open. On Debian and Ubuntu, a Firefox profile with
+  a primary password refuses the change and keeps showing a certificate warning.
+- Removing the service or the package removes the trust from both places.
 - Websites whose names resolve only through a connection's internal DNS cannot reach
   the page while that connection is down, because the name never resolves; the
   browser shows its usual name-resolution error.
 
-Routing Service version 22 or newer serves the page; update the service and apply
-the regenerated routes once.
+Routing Service version 22 or newer serves the page, and version 24 or newer adds the
+certificate to the system on Linux; update the service and apply the regenerated
+routes once.
 
 The host depends only on `tunnelboard_tunnel_contract`. Driver images carry
 `tunnelboard_tunnel_agent` and one vendor plugin; they never carry FastAPI, Uvicorn,
