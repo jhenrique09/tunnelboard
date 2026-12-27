@@ -813,6 +813,32 @@ class ComposeRenderingTest(unittest.TestCase):
         self.assertIn("/dev/net/tun:/dev/net/tun", openvpn)
         self.assertNotIn("device_cgroup_rules", openvpn)
 
+    def test_selinux_hosts_label_the_mounts_and_the_device(self):
+        openvpn = self.client(driver="openvpn", config="customer-a.ovpn",
+                              authentication="password", driver_config={})
+        rendered = render_driver_compose(openvpn, selinux=True)
+        self.assertIn("- ./config:/tunnelboard/config:ro,Z\n", rendered)
+        self.assertIn("- ./resolv.conf:/etc/resolv.conf:rw,z\n", rendered)
+        self.assertIn(
+            "    security_opt:\n      - no-new-privileges:true\n"
+            "      - label=type:container_device_t\n",
+            rendered,
+        )
+        # Confinement is never switched off, and a driver without a host device
+        # keeps the default type.
+        self.assertNotIn("label=disable", rendered)
+        self.assertNotIn("label=", render_driver_compose(self.client(), selinux=True))
+
+    def test_other_hosts_get_no_selinux_options(self):
+        rendered = render_driver_compose(
+            self.client(driver="openvpn", config="customer-a.ovpn",
+                        authentication="password", driver_config={}),
+            selinux=False,
+        )
+        self.assertIn("- ./config:/tunnelboard/config:ro\n", rendered)
+        self.assertIn("- ./resolv.conf:/etc/resolv.conf:rw\n", rendered)
+        self.assertNotIn("label=", rendered)
+
     def test_nothing_is_ever_privileged(self):
         for client in (self.client(),):
             self.assertNotIn("privileged", render_driver_compose(client))

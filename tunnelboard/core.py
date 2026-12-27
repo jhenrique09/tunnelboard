@@ -81,6 +81,7 @@ DEFAULT_FORTINET_RECONNECT_INTERVAL = 5
 MAX_FORTINET_RECONNECT_INTERVAL = 60
 DRIVER_CONFIG_NAME = "driver.json"
 CONTAINER_RESOLV_CONF_NAME = "resolv.conf"
+SELINUX_DEVICE_CONTAINER_TYPE = "container_device_t"
 DEFAULT_CONTAINER_RESOLV_CONF = (
     "# Managed by TunnelBoard for this driver container.\n"
     "nameserver 127.0.0.11\n"
@@ -2061,8 +2062,30 @@ def host_timezone(
     return _fixed_offset_timezone(current or datetime.now().astimezone())
 
 
-def render_driver_compose(client: Client, timezone_name: str | None = None) -> str:
+def selinux_enabled(status_path: Path = Path("/sys/fs/selinux/enforce")) -> bool:
+    """Whether this host labels files, in enforcing or permissive mode."""
+    return status_path.exists()
+
+
+def render_driver_compose(
+    client: Client,
+    timezone_name: str | None = None,
+    *,
+    selinux: bool | None = None,
+) -> str:
     descriptor = client.descriptor
+    if selinux is None:
+        selinux = selinux_enabled()
+    # SELinux denies a container every host file that is not labelled for it. The
+    # bundle is for this container alone; diagnostics also mount the resolver file.
+    private_label, shared_label = (",Z", ",z") if selinux else ("", "")
+    # It also denies the default container type every host device. This type may use
+    # the devices the container was given and is otherwise as confined.
+    device_label_block = (
+        f"      - label=type:{SELINUX_DEVICE_CONTAINER_TYPE}"
+        if selinux and descriptor.devices
+        else ""
+    )
     capability_block = "\n".join(
         f"      - {capability}" for capability in descriptor.capabilities_added
     )
@@ -2100,6 +2123,9 @@ def render_driver_compose(client: Client, timezone_name: str | None = None) -> s
         capability_block=capability_block,
         device_block="\n".join(blocks),
         extra_port_block=extra_ports,
+        private_label=private_label,
+        shared_label=shared_label,
+        device_label_block=device_label_block,
         state_volume_mount=state_volume_mount,
         state_volume_definition=state_volume_definition,
     ).rstrip() + "\n"

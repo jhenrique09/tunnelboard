@@ -19,10 +19,10 @@ $device_block
       - "127.0.0.1:$socks_port:1080/tcp"
 $extra_port_block
     volumes:
-      - ./config:/tunnelboard/config:ro
+      - ./config:/tunnelboard/config:ro$private_label
       # The root filesystem remains read-only. OpenVPN may update only this
       # generated resolver file when tunnel DNS becomes available.
-      - ./resolv.conf:/etc/resolv.conf:rw
+      - ./resolv.conf:/etc/resolv.conf:rw$shared_label
 $state_volume_mount
     tmpfs:
       # Ephemeral control sockets and process state live here and are never
@@ -31,6 +31,7 @@ $state_volume_mount
     read_only: true
     security_opt:
       - no-new-privileges:true
+$device_label_block
     healthcheck:
       # The agent's own conjunction: connected, kill switch loaded, endpoint
       # accepting. A running process is never sufficient.
