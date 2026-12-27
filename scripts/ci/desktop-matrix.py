@@ -9,7 +9,7 @@ import os
 
 TARGETS = (
     ("linux-x86_64", "ubuntu-22.04", "x64", "x64"),
-    ("linux-arm64", "ubuntu-24.04-arm", "arm64", "arm64"),
+    ("linux-arm64", "ubuntu-22.04-arm", "arm64", "arm64"),
     ("windows-x86_64", "windows-2025", "x64", "x64"),
     ("windows-arm64", "windows-11-arm", "arm64", "x64"),
     ("macos-arm64", "macos-26", "arm64", "arm64"),

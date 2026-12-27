@@ -503,7 +503,7 @@ Load command 9
                 "macos-x86_64",
             },
         )
-        self.assertEqual(runners["linux-arm64"], "ubuntu-24.04-arm")
+        self.assertEqual(runners["linux-arm64"], "ubuntu-22.04-arm")
         self.assertEqual(runners["windows-arm64"], "windows-11-arm")
         self.assertEqual(runners["macos-x86_64"], "macos-26-intel")
 
@@ -516,7 +516,7 @@ Load command 9
             drivers = build("workflow_dispatch", platforms)["drivers"]["include"]
             arm, = [entry for entry in drivers if entry["artifact"].endswith("-arm64")]
             with self.subTest(platforms=platforms):
-                self.assertEqual(arm["runner"], "ubuntu-24.04-arm")
+                self.assertEqual(arm["runner"], "ubuntu-22.04-arm")
                 self.assertEqual(arm["host_target"], "linux-arm64")
 
     def test_linux_workflow_jobs_install_pygobject_build_dependencies(self):
@@ -567,28 +567,34 @@ Load command 9
                     rpm_job,
                 )
 
-    def test_both_rpms_are_installed_in_pristine_fedora_containers(self):
+    def test_linux_packages_are_installed_in_pristine_containers(self):
         workflows = Path(__file__).resolve().parent.parent / ".github/workflows"
-        reusable = (workflows / "desktop-rpm-install.yml").read_text(encoding="utf-8")
-        self.assertIn('fedora: ["44", "45"]', reusable)
-        self.assertIn("container: fedora:${{ matrix.fedora }}", reusable)
-        # The display server comes after the RPM, so a library the package wrongly
-        # claims to provide is missing here.
-        self.assertLess(
-            reusable.index("dnf install --assumeyes ./desktop-artifacts/*.rpm"),
-            reusable.index("dnf install --assumeyes xorg-x11-server-Xvfb"),
+        reusable = (workflows / "desktop-linux-install.yml").read_text(encoding="utf-8")
+        rpm, deb = reusable.split("\n  rpm:\n", 1)[1].split("\n  deb:\n", 1)
+        self.assertIn('image: ["fedora:44", "fedora:45"]', rpm)
+        self.assertIn(
+            'image: ["debian:12", "debian:13", "ubuntu:22.04", "ubuntu:24.04"]', deb
         )
-        self.assertIn("/usr/bin/tunnelboard --diagnose", reusable)
-        self.assertIn("dnf remove --assumeyes tunnelboard", reusable)
-        for name, prefix in (
-            ("desktop-build.yml", "desktop-rpm-"),
-            ("desktop-release.yml", "release-rpm-"),
+        for body, package, display in (
+            (rpm, "./desktop-artifacts/*.rpm", "xorg-x11-server-Xvfb"),
+            (deb, "./desktop-artifacts/*.deb", "xauth xvfb"),
         ):
+            with self.subTest(package=package):
+                self.assertIn("container: ${{ matrix.image }}", body)
+                # The display server comes after the package, so a library the
+                # package wrongly claims to provide is missing here.
+                self.assertLess(body.index(package), body.index(display))
+                self.assertIn("/usr/bin/tunnelboard --diagnose", body)
+                self.assertIn("remove --", body)
+        for name, prefix in (("desktop-build.yml", "desktop-"), ("desktop-release.yml", "release-")):
             source = (workflows / name).read_text(encoding="utf-8")
+            desktop = "desktop-" if prefix == "desktop-" else "release-desktop-"
             with self.subTest(workflow=name):
-                self.assertIn("uses: ./.github/workflows/desktop-rpm-install.yml", source)
-                self.assertIn(f"artifact_prefix: {prefix}\n", source)
-                self.assertIn(f"name: {prefix}${{{{ matrix.host_target }}}}", source)
+                self.assertIn("uses: ./.github/workflows/desktop-linux-install.yml", source)
+                self.assertIn(f"desktop_prefix: {desktop}\n", source)
+                self.assertIn(f"rpm_prefix: {prefix}rpm-\n", source)
+                self.assertIn(f"name: {desktop}${{{{ matrix.host_target }}}}", source)
+                self.assertIn(f"name: {prefix}rpm-${{{{ matrix.host_target }}}}", source)
 
     def test_linux_bundles_leave_the_system_interface_libraries_out(self):
         entries = [

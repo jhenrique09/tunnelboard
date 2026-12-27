@@ -241,10 +241,11 @@ jobs:
             desktop-artifacts/*-rpm.SHA256SUMS
           retention-days: 1
 
-  rpm-install:
+  linux-install:
     if: needs.prepare.outputs.has_rpm == 'true'
-    needs: [prepare, rpm-package]
-    uses: ./.github/workflows/desktop-rpm-install.yml
+    needs: [prepare, desktop-bundle, rpm-package]
+    uses: ./.github/workflows/desktop-linux-install.yml
     with:
       packages: ${{ toJSON(fromJSON(needs.prepare.outputs.rpm).include) }}
-      artifact_prefix: desktop-rpm-
+      desktop_prefix: desktop-
+      rpm_prefix: desktop-rpm-

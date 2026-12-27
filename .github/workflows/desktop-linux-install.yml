@@ -1,0 +1,78 @@
+name: Desktop Linux installation
+
+# Installs each built package in pristine containers of the distributions it supports.
+# The jobs that build the packages cannot prove this: their toolchains already install
+# the libraries a user's machine may not have, in the versions they were built with.
+on:
+  workflow_call:
+    inputs:
+      packages:
+        description: JSON list of objects with the host_target and runner of each Linux target
+        required: true
+        type: string
+      desktop_prefix:
+        description: Name before the host target of the artifact holding the DEB
+        required: true
+        type: string
+      rpm_prefix:
+        description: Name before the host target of the artifact holding the RPM
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  rpm:
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ["fedora:44", "fedora:45"]
+        package: ${{ fromJSON(inputs.packages) }}
+    runs-on: ${{ matrix.package.runner }}
+    container: ${{ matrix.image }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ inputs.rpm_prefix }}${{ matrix.package.host_target }}
+          path: desktop-artifacts
+      - name: Install the RPM and only its declared dependencies
+        run: dnf install --assumeyes ./desktop-artifacts/*.rpm
+      - name: Install the virtual display
+        run: dnf install --assumeyes xorg-x11-server-Xvfb
+      - name: Diagnose the installed application
+        env:
+          NO_AT_BRIDGE: "1"
+        run: xvfb-run --auto-servernum /usr/bin/tunnelboard --diagnose
+      - name: Remove the RPM
+        run: |
+          dnf remove --assumeyes tunnelboard
+          test ! -e /usr/bin/tunnelboard
+
+  deb:
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ["debian:12", "debian:13", "ubuntu:22.04", "ubuntu:24.04"]
+        package: ${{ fromJSON(inputs.packages) }}
+    runs-on: ${{ matrix.package.runner }}
+    container: ${{ matrix.image }}
+    env:
+      DEBIAN_FRONTEND: noninteractive
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ inputs.desktop_prefix }}${{ matrix.package.host_target }}
+          path: desktop-artifacts
+      - name: Install the DEB and only its declared dependencies
+        run: apt-get update && apt-get install --yes --no-install-recommends ./desktop-artifacts/*.deb
+      - name: Install the virtual display
+        run: apt-get install --yes --no-install-recommends xauth xvfb
+      - name: Diagnose the installed application
+        env:
+          NO_AT_BRIDGE: "1"
+        run: xvfb-run --auto-servernum /usr/bin/tunnelboard --diagnose
+      - name: Remove the DEB
+        run: |
+          apt-get remove --yes tunnelboard
+          test ! -e /usr/bin/tunnelboard

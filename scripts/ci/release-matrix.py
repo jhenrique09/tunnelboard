@@ -17,7 +17,7 @@ PLATFORM_SETS = {
 # Driver images are built on native Linux runners, one per CPU architecture.
 DRIVER_BUILDERS = {
     "amd64": ("linux-x86_64", "ubuntu-22.04", "x64"),
-    "arm64": ("linux-arm64", "ubuntu-24.04-arm", "arm64"),
+    "arm64": ("linux-arm64", "ubuntu-22.04-arm", "arm64"),
 }
 
 

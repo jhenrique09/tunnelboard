@@ -363,7 +363,7 @@ accepts only these host/target combinations:
 | Windows x86_64 | `windows-x86_64` | WiX Setup, MSI, portable ZIP |
 | Windows arm64 | `windows-arm64` | WiX Setup, MSI, portable ZIP |
 | Ubuntu 22.04 x86_64 | `linux-x86_64` | DEB, portable TAR.GZ |
-| Ubuntu 24.04 arm64 | `linux-arm64` | DEB, portable TAR.GZ |
+| Ubuntu 22.04 arm64 | `linux-arm64` | DEB, portable TAR.GZ |
 | Fedora Workstation 44 x86_64 | `linux-x86_64` | signed RPM, portable TAR.GZ |
 | Fedora Workstation 44 aarch64 | `linux-arm64` | signed RPM, portable TAR.GZ |
 | macOS 26 arm64 | `macos-arm64` | branded drag-to-Applications DMG |

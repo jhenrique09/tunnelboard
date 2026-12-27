@@ -716,9 +716,10 @@ Only the selected platform and its required driver architecture are built. Windo
 includes ZIP, MSI, and Setup; Linux includes TAR.GZ, DEB, and RPM; macOS includes DMG.
 These builds are unsigned and require no release signing secrets. Download the
 `desktop-<platform>` artifact from the completed run's **Artifacts** section; Linux
-RPMs are in `desktop-rpm-<platform>`, and each is also installed, diagnosed, and
-removed in pristine Fedora 44 and 45 containers. Artifacts are retained for one day. No tag or
-GitHub Release is created. For example:
+RPMs are in `desktop-rpm-<platform>`. Every Linux package is also installed,
+diagnosed, and removed in pristine containers: the RPM on Fedora 44 and 45, the DEB on
+Debian 12 and 13 and Ubuntu 22.04 and 24.04. Artifacts are retained for one day. No
+tag or GitHub Release is created. For example:
 
 ```sh
 gh workflow run desktop-build.yml --ref main -f platform=windows-x86_64

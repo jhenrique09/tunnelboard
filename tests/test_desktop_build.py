@@ -16,7 +16,7 @@ SCRIPT = ROOT / "scripts/ci/desktop-matrix.py"
 BUILD_MATRICES = runpy.run_path(str(SCRIPT))["build_matrices"]
 TARGETS = {
     "linux-x86_64": ("ubuntu-22.04", "amd64"),
-    "linux-arm64": ("ubuntu-24.04-arm", "arm64"),
+    "linux-arm64": ("ubuntu-22.04-arm", "arm64"),
     "windows-x86_64": ("windows-2025", "amd64"),
     "windows-arm64": ("windows-11-arm", "arm64"),
     "macos-arm64": ("macos-26", "arm64"),
