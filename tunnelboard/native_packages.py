@@ -55,13 +55,6 @@ RPM_DEPENDENCIES = (
     "systemd-resolved",
     "util-linux",
 )
-# Python wheels bundle libraries under names carrying an eight-digit content hash,
-# such as `libtiff-0c352bdc.so.6.3.0`. RPM derives versioned symbol requirements
-# for them that nothing can provide. No system library carries such a hash, so the
-# library versions are not pinned here and a wheel update needs no change.
-RPM_PRIVATE_SYMBOL_REQUIRES = (
-    r"^lib[^()]+-[0-9a-f]{8}[.]so[.0-9]*[(][^()]+[)][(]64bit[)]$"
-)
 FORBIDDEN_PACKAGE_ACTIONS = (
     "<serviceinstall",
     "<servicecontrol",
@@ -604,7 +597,29 @@ esac
 """
 
 
-def rpm_spec(*, version: str, architecture: str, source_name: str) -> str:
+def bundled_library_names(rootfs: Path) -> tuple[str, ...]:
+    """The shared libraries the staged payload carries for its own use."""
+    application = rootfs / "usr/lib64/tunnelboard"
+    return tuple(sorted({path.name for path in application.rglob("lib*.so*")}))
+
+
+def rpm_private_requires(libraries: Sequence[str]) -> str:
+    """Match every generated requirement on a library the payload carries.
+
+    The names become an RPM macro body, so punctuation is quoted with brackets
+    instead of backslashes.
+    """
+    names = "|".join(re.sub(r"([.+])", r"[\1]", name) for name in libraries)
+    return f"^({names})[(].*$"
+
+
+def rpm_spec(
+    *,
+    version: str,
+    architecture: str,
+    source_name: str,
+    bundled_libraries: Sequence[str],
+) -> str:
     requires = "\n".join(f"Requires:       {name}" for name in RPM_DEPENDENCIES)
     uninstall = linux_uninstall_script(library_directory="lib64").splitlines()
     uninstall_body = "\n".join(uninstall[1:])
@@ -612,7 +627,10 @@ def rpm_spec(*, version: str, architecture: str, source_name: str) -> str:
 %global __os_install_post %{{nil}}
 %global debug_package %{{nil}}
 %global _build_id_links none
-%global __requires_exclude {RPM_PRIVATE_SYMBOL_REQUIRES}
+# The bundled libraries are private: advertising them would let the package manager
+# satisfy other packages with copies that only this application can load.
+%global __provides_exclude_from ^%{{_libdir}}/tunnelboard/.*$
+%global __requires_exclude {rpm_private_requires(bundled_libraries)}
 
 Name:           tunnelboard
 Version:        {rpm_package_version(version)}
@@ -853,12 +871,16 @@ def build_rpm(
         for name in ("BUILD", "BUILDROOT", "RPMS", "SOURCES", "SPECS", "SRPMS"):
             (top / name).mkdir(parents=True)
         source = _source_archive(rootfs, top / "SOURCES", version)
+        libraries = bundled_library_names(rootfs)
+        if not libraries:
+            raise TunnelBoardError("the RPM payload carries no bundled libraries")
         spec = top / "SPECS/tunnelboard.spec"
         spec.write_text(
             rpm_spec(
                 version=version,
                 architecture=architecture,
                 source_name=source.name,
+                bundled_libraries=libraries,
             ),
             encoding="utf-8",
             newline="\n",
@@ -890,16 +912,13 @@ def build_rpm(
             cwd=root,
         )
         validate_rpm_payload_digests(rootfs, digest_inventory)
-        requirements = run_captured(
-            [rpm, "-qp", "--requires", str(artifact)], cwd=root
-        ).splitlines()
-        if any(
-            re.fullmatch(RPM_PRIVATE_SYMBOL_REQUIRES, item)
-            for item in requirements
-        ):
-            raise TunnelBoardError(
-                "RPM retained a private bundled library symbol requirement"
-            )
+        private = re.compile(rpm_private_requires(libraries))
+        for query in ("--requires", "--provides"):
+            entries = run_captured([rpm, "-qp", query, str(artifact)], cwd=root)
+            if any(private.match(entry) for entry in entries.splitlines()):
+                raise TunnelBoardError(
+                    f"RPM exposes a private bundled library through {query}"
+                )
         signed = False
         if not unsigned:
             signer = os.environ.get("TUNNELBOARD_RPM_GPG_NAME")

@@ -16,10 +16,10 @@ from tunnelboard.native_packages import (
     PACKAGE_INFO_FILENAME,
     PRODUCT_ORIGIN,
     RELEASE_CONTACT,
-    RPM_PRIVATE_SYMBOL_REQUIRES,
     _source_archive,
     build_windows_msi,
     build_windows_setup,
+    bundled_library_names,
     debian_control,
     debian_copyright,
     debian_package_version,
@@ -28,6 +28,7 @@ from tunnelboard.native_packages import (
     payload_inventory,
     linux_uninstall_script,
     rpm_package_version,
+    rpm_private_requires,
     rpm_spec,
     stage_linux_tree,
     validate_package_sources,
@@ -116,6 +117,7 @@ class NativePackageMetadataTestCase(unittest.TestCase):
             version="1.2.0-rc.1",
             architecture="x86_64",
             source_name="tunnelboard.tar.gz",
+            bundled_libraries=("libX11.so.6",),
         )
 
         self.assertIn("Version:        1.2.0~rc.1", document)
@@ -128,7 +130,10 @@ class NativePackageMetadataTestCase(unittest.TestCase):
         self.assertIn("%global debug_package %{nil}", document)
         self.assertIn("%global _build_id_links none", document)
         self.assertIn(
-            f"%global __requires_exclude {RPM_PRIVATE_SYMBOL_REQUIRES}", document
+            "%global __provides_exclude_from ^%{_libdir}/tunnelboard/.*$", document
+        )
+        self.assertIn(
+            "%global __requires_exclude ^(libX11[.]so[.]6)[(].*$", document
         )
         self.assertIn("webkit2gtk4.1", document)
         self.assertIn("Requires:       util-linux", document)
@@ -142,31 +147,38 @@ class NativePackageMetadataTestCase(unittest.TestCase):
         self.assertIn("uninstall-package", document)
         self.assertNotIn("systemctl", document)
 
-    def test_rpm_filters_only_versioned_symbols_from_wheel_bundled_libraries(self):
+    def test_rpm_requires_only_libraries_the_payload_does_not_carry(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            internal = Path(temporary) / "usr/lib64/tunnelboard/_internal"
+            (internal / "pillow.libs").mkdir(parents=True)
+            for name in (
+                "libX11.so.6",
+                "libstdc++.so.6",
+                "pillow.libs/libtiff-0c352bdc.so.6.3.0",
+                "module.cpython-314-aarch64-linux-gnu.so",
+            ):
+                (internal / name).write_bytes(b"")
+            libraries = bundled_library_names(Path(temporary))
+        self.assertEqual(
+            libraries, ("libX11.so.6", "libstdc++.so.6", "libtiff-0c352bdc.so.6.3.0")
+        )
+        pattern = rpm_private_requires(libraries)
         for requirement in (
-            "libjpeg-31e2ca52.so.62.4.0(LIBJPEG_6.2)(64bit)",
-            "libjpeg-f7df23c0.so.62.4.0(LIBJPEG_6.2)(64bit)",
-            "liblzma-2be87c3e.so.5.8.3(XZ_5.0)(64bit)",
-            "liblzma-d6711707.so.5.8.3(XZ_5.0)(64bit)",
-            "libpng16-abb096d5.so.16.58.0(PNG16_0)(64bit)",
-            "libpng16-5a20c924.so.16.58.0(PNG16_0)(64bit)",
-            "libtiff-fc87e79d.so.6.2.0(LIBTIFF_4.0)(64bit)",
-            "libtiff-fb36a6b9.so.6.2.0(LIBTIFF_4.0)(64bit)",
-            # A wheel update changes the hash, the version, and the symbols.
-            "liblzma-dcd007de.so.5.8.4(XZ_5.0)(64bit)",
+            "libX11.so.6()(64bit)",
+            "libstdc++.so.6(GLIBCXX_3.4)(64bit)",
+            "libtiff-0c352bdc.so.6.3.0()(64bit)",
             "libtiff-0c352bdc.so.6.3.0(LIBTIFF_4.1)(64bit)",
         ):
             with self.subTest(requirement=requirement):
-                self.assertRegex(requirement, RPM_PRIVATE_SYMBOL_REQUIRES)
+                self.assertRegex(requirement, pattern)
         for requirement in (
-            "libjpeg.so.62(LIBJPEG_6.2)(64bit)",
-            "libtiff.so.6(LIBTIFF_4.0)(64bit)",
-            "libatk-bridge-2.0.so.0(SYMBOL)(64bit)",
-            # The package itself provides the unversioned private names.
-            "libtiff-0c352bdc.so.6.3.0()(64bit)",
+            "libc.so.6(GLIBC_2.17)(64bit)",
+            "libX11.so.60()(64bit)",
+            "libX11-xcb.so.1()(64bit)",
+            "webkit2gtk4.1",
         ):
             with self.subTest(requirement=requirement):
-                self.assertNotRegex(requirement, RPM_PRIVATE_SYMBOL_REQUIRES)
+                self.assertNotRegex(requirement, pattern)
 
     def test_rpm_payload_digest_validation_rejects_build_mutation(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -1007,7 +1019,12 @@ class RpmSignatureVerificationTestCase(unittest.TestCase):
 
 
 class RpmArtifactPublicationTestCase(unittest.TestCase):
-    def test_a_package_that_fails_validation_never_reaches_the_output(self):
+    def test_a_package_exposing_a_bundled_library_never_reaches_the_output(self):
+        for exposed in ("--requires", "--provides"):
+            with self.subTest(query=exposed):
+                self.assert_build_is_refused(exposed)
+
+    def assert_build_is_refused(self, exposed):
         import tunnelboard.native_packages as native
 
         with tempfile.TemporaryDirectory() as temporary:
@@ -1021,20 +1038,25 @@ class RpmArtifactPublicationTestCase(unittest.TestCase):
                     built.parent.mkdir(parents=True)
                     built.write_bytes(b"rpm")
 
+            def stage_linux_tree(*, destination, **_options):
+                library = destination / "usr/lib64/tunnelboard/_internal/libtiff.so.6"
+                library.parent.mkdir(parents=True)
+                library.write_bytes(b"")
+                return []
+
             def run_captured(arguments, *, cwd):
-                if "--requires" in arguments:
+                if exposed in arguments:
                     return "libtiff.so.6(LIBTIFF_4.0)(64bit)\n"
                 return ""
 
             with (
                 patch.object(native.shutil, "which", return_value="/usr/bin/tool"),
-                patch.object(native, "stage_linux_tree", return_value=[]),
+                patch.object(native, "stage_linux_tree", side_effect=stage_linux_tree),
                 patch.object(native, "_linux_metadata_checks"),
                 patch.object(native, "_source_archive", return_value=Path("source.tar.gz")),
                 patch.object(native, "validate_rpm_payload_digests"),
                 patch.object(native, "run_checked", side_effect=run_checked),
                 patch.object(native, "run_captured", side_effect=run_captured),
-                patch.object(native, "RPM_PRIVATE_SYMBOL_REQUIRES", r"libtiff.*"),
             ):
                 with self.assertRaisesRegex(TunnelBoardError, "private bundled library"):
                     native.build_rpm(
