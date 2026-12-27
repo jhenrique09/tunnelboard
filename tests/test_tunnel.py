@@ -973,6 +973,23 @@ class TunnelAdapterTest(unittest.TestCase):
         self.assertTrue(status.reachable)
         self.assertIs(status.observation.state, TunnelState.CONNECTED)
 
+    def test_only_a_container_the_runtime_calls_ended_is_stopped(self):
+        for state, returncode, expected in (
+            ("exited", 0, True),
+            ("dead", 0, True),
+            ("running", 0, False),
+            ("restarting", 0, False),
+            ("exited", 1, False),
+        ):
+            with self.subTest(state=state, returncode=returncode):
+                adapter = self.adapter()
+                adapter.runner = lambda arguments, **_options: (
+                    subprocess.CompletedProcess(
+                        arguments, returncode, json.dumps({"state": {"Status": state}}), ""
+                    )
+                )
+                self.assertIs(adapter.stopped(self.settings(), self.client()), expected)
+
     def test_the_status_command_is_an_argument_array(self):
         adapter = self.adapter(stdout=json.dumps(observation().to_dict()))
         adapter.status(self.settings(), self.client())

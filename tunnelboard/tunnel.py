@@ -369,6 +369,20 @@ class TunnelAdapter:
             return DriverStatus(None, f"the driver returned an unusable status: {error}")
         return DriverStatus(observation)
 
+    def stopped(self, settings: Settings, client: Client) -> bool:
+        """Whether the runtime itself reports that this container has ended."""
+        try:
+            runtime = self._runtime(settings)
+        except TunnelBoardError:
+            return False
+        result = self.runner(runtime.inspect_command(f"tunnelboard-{client.name}"))
+        try:
+            document = json.loads(result.stdout) if result.returncode == 0 else None
+        except json.JSONDecodeError:
+            return False
+        state = document.get("state") if isinstance(document, dict) else None
+        return isinstance(state, dict) and state.get("Status") in {"exited", "dead"}
+
     def routes(self, settings: Settings, client: Client) -> object:
         """Read the offered-route list from a verified container.
 

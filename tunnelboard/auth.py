@@ -42,6 +42,9 @@ DEFAULT_CHALLENGE_TIMEOUT = 180.0
 # belongs to the caller's own wait rather than holding a start operation open for the
 # full challenge timeout.
 SETTLE_GRACE = 30.0
+# A container that fails at once is restarted a few times and looks stopped in between,
+# so only one that stays stopped over this many polls has really ended.
+STOPPED_POLLS = 3
 # The states in which the driver has not finished deciding whether it needs anything.
 # A credential request arrives when the vendor client asks for it, which is a moment
 # *after* the connection attempt begins, so treating the first `connecting` as "no
@@ -223,6 +226,7 @@ class AuthCoordinator:
         lookup_failures: dict[str, str] = {}
         stored_credentials_submitted = False
         challenge_seen = False
+        stopped_polls = 0
         holding_lock = False
         lock = interactive_sign_in_lock()
         self._enter_answering(client.name)
@@ -244,6 +248,13 @@ class AuthCoordinator:
                     # never comes up is actually diagnosed.
                     if self._clock() >= settle_deadline:
                         return
+                    # Except one that has already ended: it will not ask any more.
+                    if observation is None and self.tunnels.stopped(settings, client):
+                        stopped_polls += 1
+                        if stopped_polls >= STOPPED_POLLS:
+                            return
+                    else:
+                        stopped_polls = 0
                     self._sleep(CHALLENGE_POLL_INTERVAL)
                     continue
                 if observation.state is not TunnelState.AUTH_REQUIRED:

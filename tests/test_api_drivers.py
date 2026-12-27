@@ -74,6 +74,7 @@ class FakeTunnelAdapter:
         self.cancelled: list[str] = []
         self.reject: str | None = None
         self.settle_after_submit = False
+        self.stopped_queue: list[bool] = []
         self.settled = Observation(
             state=TunnelState.CONNECTED,
             kind="fortinet",
@@ -90,6 +91,9 @@ class FakeTunnelAdapter:
             return DriverStatus(self.settled)
         observation = self.status_queue.pop(0)
         return DriverStatus(observation) if observation else DriverStatus(None, "no driver")
+
+    def stopped(self, _settings, _client) -> bool:
+        return self.stopped_queue.pop(0) if self.stopped_queue else False
 
     def submit_auth(self, _settings, _client, challenge_id, fields):
         if isinstance(self.reject, BaseException):
@@ -1121,6 +1125,21 @@ class CoordinatorTest(unittest.TestCase):
         self.assertEqual([step for step, _code, _args, _view in self.updates], ["authenticating"])
         self.assertEqual(self.tunnels.submitted[0][0], challenge.id)
         self.assertEqual(self.tunnels.submitted[0][1]["password"], "s3cret")
+
+    def test_a_container_that_has_ended_is_not_waited_for(self):
+        self.tunnels.status_queue = [None] * 50
+        self.tunnels.stopped_queue = [True] * 50
+        self.coordinator.await_authentication(None, self.client, self.update)
+        self.assertEqual(len(self.tunnels.status_queue), 47)
+
+    def test_a_container_between_two_restarts_is_still_waited_for(self):
+        self.tunnels.status_queue = [
+            *[None] * 5,
+            self.observation(TunnelState.CONNECTED),
+        ]
+        self.tunnels.stopped_queue = [True, True, False, True, True]
+        self.coordinator.await_authentication(None, self.client, self.update)
+        self.assertEqual(self.tunnels.status_queue, [])
 
     def test_a_missing_vault_item_keeps_the_password_challenge_interactive(self):
         challenge = Challenge("p" * 22, AuthMethod.PASSWORD, "driver.auth.credentials_required")
