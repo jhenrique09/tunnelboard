@@ -418,7 +418,9 @@ class TunnelAdapter:
         result = self._exec(
             settings,
             client,
-            [COMMAND_AUTH_SUBMIT, "--challenge", challenge_id],
+            # Joined: a random identifier may start with a dash, which the driver's
+            # parser would otherwise read as another option.
+            [COMMAND_AUTH_SUBMIT, f"--challenge={challenge_id}"],
             stdin=payload,
             timeout=AUTH_TIMEOUT,
         )
@@ -430,7 +432,7 @@ class TunnelAdapter:
 
     def cancel_auth(self, settings: Settings, client: Client, challenge_id: str) -> None:
         result = self._exec(
-            settings, client, [COMMAND_AUTH_CANCEL, "--challenge", challenge_id]
+            settings, client, [COMMAND_AUTH_CANCEL, f"--challenge={challenge_id}"]
         )
         if result.returncode != 0:
             raise _driver_auth_error(result, "the driver could not cancel the sign-in")

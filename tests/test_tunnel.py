@@ -1005,6 +1005,21 @@ class TunnelAdapterTest(unittest.TestCase):
                 )
                 self.assertIs(adapter.stopped(self.settings(), self.client()), expected)
 
+    def test_a_challenge_starting_with_a_dash_reaches_the_driver(self):
+        challenge = "-" + "c" * 21
+        adapter = self.adapter()
+        adapter.submit_auth(self.settings(), self.client(), challenge, {"password": "x"})
+        adapter.cancel_auth(self.settings(), self.client(), challenge)
+        commands = [
+            call["arguments"][call["arguments"].index("tunnelboard-driver") + 1 :]
+            for call in self.calls
+            if "tunnelboard-driver" in call["arguments"]
+        ]
+        self.assertEqual([command[0] for command in commands], ["auth-submit", "auth-cancel"])
+        for command in commands:
+            # `--challenge -ccc` would leave the driver's parser without a value.
+            self.assertEqual(command[1:], [f"--challenge={challenge}"])
+
     def test_the_status_command_is_an_argument_array(self):
         adapter = self.adapter(stdout=json.dumps(observation().to_dict()))
         adapter.status(self.settings(), self.client())
