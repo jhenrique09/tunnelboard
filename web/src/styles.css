@@ -65,10 +65,11 @@
 html { min-width: 320px; min-height: 100%; scroll-behavior: smooth; }
 body { min-width: 320px; min-height: 100vh; margin: 0; color: var(--ink); background: var(--desk); }
 /* Set by the Linux host while its frame has rounded corners. The clip also covers
-   fixed layers such as a dialog's backdrop. Keep the radius equal to
+   fixed layers such as a dialog's backdrop. `:root` outranks the dark theme's own
+   background, which would otherwise fill the corners. Keep the radius equal to
    CORNER_RADIUS_PX in tunnelboard/desktop_linux.py. */
-html.rounded-window, html.rounded-window body { background: transparent; }
-html.rounded-window body { clip-path: inset(0 round 14px); }
+:root.rounded-window, :root.rounded-window body { background: transparent; }
+:root.rounded-window body { clip-path: inset(0 round 14px); }
 button, input, select, textarea { font: inherit; }
 button { cursor: pointer; }
 button:disabled { cursor: not-allowed; opacity: 0.48; }

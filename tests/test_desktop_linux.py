@@ -136,6 +136,11 @@ class LinuxDesktopWindowTestCase(unittest.TestCase):
         root = Path(__file__).resolve().parent.parent
         styles = (root / "web/src/styles.css").read_text(encoding="utf-8")
         self.assertIn(f"clip-path: inset(0 round {CORNER_RADIUS_PX}px)", styles)
+        # The dark theme paints the root too, with equal weight: the later rule wins.
+        self.assertGreater(
+            styles.index(":root.rounded-window, :root.rounded-window body {"),
+            styles.index(":root[data-theme='dark'] {"),
+        )
         entry = (root / f"packaging/linux/{DESKTOP_ENTRY_ID}.desktop").read_text(
             encoding="utf-8"
         )
