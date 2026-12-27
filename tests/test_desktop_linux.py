@@ -3,6 +3,8 @@
 
 """The native frame of the Linux desktop window, with GTK replaced by mocks."""
 
+import signal
+import threading
 import unittest
 from enum import IntFlag
 from pathlib import Path
@@ -10,6 +12,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, Mock
 
 from tunnelboard.desktop_linux import (
+    start_tray_on_gtk_thread,
     CORNER_RADIUS_PX,
     DESKTOP_ENTRY_ID,
     LinuxDesktopWindow,
@@ -34,6 +37,45 @@ def gtk_modules():
 
 def press(kind="press", button=1):
     return SimpleNamespace(button=button, type=kind, x_root=640.5, y_root=30.2, time=99)
+
+
+class TrayStartThreadTestCase(unittest.TestCase):
+    def glib(self, *, owner=False):
+        """A main loop on its own thread, as pywebview's GTK loop is to its events."""
+        self.loops = []
+
+        def idle_add(callback):
+            loop = threading.Thread(target=callback, name="gtk")
+            self.loops.append(loop)
+            loop.start()
+
+        context = SimpleNamespace(is_owner=lambda: owner)
+        return SimpleNamespace(
+            MainContext=SimpleNamespace(default=lambda: context), idle_add=idle_add
+        )
+
+    def test_the_icon_is_created_on_the_gtk_thread_before_returning(self):
+        threads = []
+        start_tray_on_gtk_thread(
+            lambda: threads.append(threading.current_thread().name), glib=self.glib()
+        )
+        self.assertEqual(threads, ["gtk"])
+
+    def test_a_failure_reaches_the_caller(self):
+        def fail():
+            raise RuntimeError("no indicator")
+
+        with self.assertRaisesRegex(RuntimeError, "no indicator"):
+            start_tray_on_gtk_thread(fail, glib=self.glib())
+
+    def test_the_gtk_thread_never_waits_for_itself_and_keeps_its_interrupt_handler(self):
+        before = signal.getsignal(signal.SIGINT)
+        self.addCleanup(signal.signal, signal.SIGINT, before)
+        start_tray_on_gtk_thread(
+            lambda: signal.signal(signal.SIGINT, signal.SIG_DFL), glib=self.glib(owner=True)
+        )
+        self.assertEqual(self.loops, [])
+        self.assertIs(signal.getsignal(signal.SIGINT), before)
 
 
 class LinuxDesktopWindowTestCase(unittest.TestCase):

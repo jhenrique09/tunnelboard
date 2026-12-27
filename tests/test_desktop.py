@@ -355,6 +355,7 @@ class DesktopApplicationTestCase(unittest.TestCase):
             # host, so the default would make these tests depend on the host
             # platform. Tests choose whether the tray icon is visible.
             tray_host_probe=lambda: tray_host,
+            tray_starter=lambda start: start(),
             linux_window_factory=linux_window_factory,
         )
         return app, webview

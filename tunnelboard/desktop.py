@@ -158,6 +158,16 @@ def schedule_desktop_callback(callback: Callable[[], None]) -> None:
     callAfter(callback)
 
 
+def start_desktop_tray(start: Callable[[], None]) -> None:
+    """Start the tray where its backend expects it: on Linux, the GTK thread."""
+    if platform.system() != "Linux":
+        start()
+        return
+    from .desktop_linux import start_tray_on_gtk_thread
+
+    start_tray_on_gtk_thread(start)
+
+
 def maximize_desktop_window(
     window: Any,
     *,
@@ -371,6 +381,7 @@ class DesktopApplication:
         lifecycle_factory=LifecycleController,
         exit_task_runner=run_desktop_exit_task,
         tray_host_probe: Callable[[], bool] = linux_status_notifier_available,
+        tray_starter: Callable[[Callable[[], None]], None] = start_desktop_tray,
         tray_action_runner: Callable[[Callable[[], None]], None] = run_desktop_background_task,
         linux_window_factory: Callable[..., Any] | None = (
             LinuxDesktopWindow if platform.system() == "Linux" else None
@@ -397,6 +408,7 @@ class DesktopApplication:
         self.lifecycle_factory = lifecycle_factory
         self.exit_task_runner = exit_task_runner
         self.tray_host_probe = tray_host_probe
+        self.tray_starter = tray_starter
         self.tray_action_runner = tray_action_runner
         self.linux_window_factory = linux_window_factory
         self.linux_window: Any | None = None
@@ -900,7 +912,9 @@ class DesktopApplication:
         except (OSError, TunnelBoardError):
             pass
         try:
-            scheduled_tray.start(macos_application=macos_application)
+            self.tray_starter(
+                lambda: scheduled_tray.start(macos_application=macos_application)
+            )
             self._tray_visible = bool(self.tray_host_probe())
         except Exception:
             traceback.print_exc()

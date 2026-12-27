@@ -15,6 +15,8 @@ Every GTK call runs on the GTK thread. Other threads only read plain attributes.
 from __future__ import annotations
 
 import json
+import signal
+import threading
 from typing import Any, Callable
 
 from .errors import TunnelBoardError
@@ -29,6 +31,7 @@ CORNER_RADIUS_PX = 14
 # Room left around the window on a screen smaller than its preferred size.
 SCREEN_MARGIN_PX = 48
 PRIMARY_BUTTON = 1
+TRAY_START_TIMEOUT_SECONDS = 15.0
 # Above every theme and above the providers pywebview installs.
 STYLE_PRIORITY = 800
 
@@ -72,6 +75,41 @@ def load_gtk() -> Any:
     modules.Gdk, modules.GLib, modules.Gtk = Gdk, GLib, Gtk
     modules.WebKit = webkit
     return modules
+
+
+def start_tray_on_gtk_thread(start: Callable[[], None], *, glib: Any | None = None) -> None:
+    """Create the tray icon on the GTK thread and wait for it.
+
+    pywebview reports a loaded page on a worker thread. An indicator created there
+    races with the GTK thread for its D-Bus connection and is sometimes never
+    registered, which leaves a hidden window without any icon to reopen it.
+    """
+    if glib is None:
+        from gi.repository import GLib as glib
+    finished = threading.Event()
+    failures: list[Exception] = []
+
+    def work() -> bool:
+        interrupt = signal.getsignal(signal.SIGINT)
+        try:
+            start()
+        except Exception as error:
+            failures.append(error)
+        finally:
+            # pystray replaces this handler when it starts on the main thread.
+            if interrupt and threading.current_thread() is threading.main_thread():
+                signal.signal(signal.SIGINT, interrupt)
+            finished.set()
+        return False
+
+    if glib.MainContext.default().is_owner():
+        work()
+    else:
+        glib.idle_add(work)
+        if not finished.wait(TRAY_START_TIMEOUT_SECONDS):
+            raise TunnelBoardError("the tray icon did not start in time")
+    if failures:
+        raise failures[0]
 
 
 def linux_web_engine_version() -> str:
