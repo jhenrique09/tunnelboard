@@ -423,6 +423,17 @@ class RuntimeCommandTimeoutTestCase(unittest.TestCase):
             with self.subTest(arguments=arguments):
                 self.assertIsNotNone(runtime_command_timeout(arguments))
 
+    def test_the_image_inspection_uses_the_id_action_podman_supports(self):
+        # Podman rewrites only the plain `{{.Id}}` action; `{{json .Id}}` fails.
+        for runtime in (
+            RuntimeAdapter("docker", "docker", "docker-engine"),
+            RuntimeAdapter("podman", "podman", "podman"),
+        ):
+            with self.subTest(runtime=runtime.kind):
+                template = runtime.image_inspect_command("tunnelboard/openvpn:1")[4]
+                self.assertIn('"id":"{{.Id}}"', template)
+                self.assertNotIn("{{json .Id}}", template)
+
     def test_a_runtime_probe_that_never_answers_reads_as_stopped(self):
         import subprocess
         from unittest.mock import patch

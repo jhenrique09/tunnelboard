@@ -269,12 +269,18 @@ class RuntimeAdapter:
         return [self.executable, "image", "load", "--input", str(archive)]
 
     def image_inspect_command(self, reference: str) -> list[str]:
+        """Read one local image's ID and platform as a JSON object.
+
+        Podman accepts `.Id` only as the plain `{{.Id}}` action, which it rewrites
+        to its own field name; `{{json .Id}}` fails there. Quoting the plain value
+        is safe because an image ID is hexadecimal, with an optional `sha256:`.
+        """
         return [
             self.executable,
             "image",
             "inspect",
             "--format",
-            '{"id":{{json .Id}},"os":{{json .Os}},'
+            '{"id":"{{.Id}}","os":{{json .Os}},'
             '"architecture":{{json .Architecture}}}',
             reference,
         ]
