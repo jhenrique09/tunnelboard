@@ -81,6 +81,8 @@ DEFAULT_FORTINET_RECONNECT_INTERVAL = 5
 MAX_FORTINET_RECONNECT_INTERVAL = 60
 DRIVER_CONFIG_NAME = "driver.json"
 CONTAINER_RESOLV_CONF_NAME = "resolv.conf"
+CONTAINER_DIRECTORY_MODE = 0o755
+CONTAINER_FILE_MODE = 0o644
 SELINUX_TUNNEL_CONTAINER_TYPE = "container_engine_t"
 DEFAULT_CONTAINER_RESOLV_CONF = (
     "# Managed by TunnelBoard for this driver container.\n"
@@ -1948,7 +1950,7 @@ def prepare_openvpn_runtime_profile(
             source_root,
             remote_resolver=resolver,
         )
-        temporary_profile.chmod(0o600)
+        temporary_profile.chmod(CONTAINER_FILE_MODE)
         os.replace(temporary_profile, output_profile)
         return warnings
     finally:
@@ -2167,8 +2169,20 @@ def write_driver_config(
         encoding="utf-8",
         newline="\n",
     )
-    target.chmod(0o600)
+    share_with_container(destination)
     return target
+
+
+def share_with_container(directory: Path) -> None:
+    """Let the container read a directory it mounts, whoever owns it on the host.
+
+    Docker runs the container's root as the host's root without DAC_OVERRIDE, which
+    a file only its owner may read refuses. As with the resolver file, the broad bits
+    are visible only inside the generated tree, which is 0700.
+    """
+    directory.chmod(CONTAINER_DIRECTORY_MODE)
+    for entry in directory.rglob("*"):
+        entry.chmod(CONTAINER_DIRECTORY_MODE if entry.is_dir() else CONTAINER_FILE_MODE)
 
 
 def client_output_directory(settings: Settings, client: Client) -> Path:
@@ -2180,6 +2194,8 @@ def client_output_directory(settings: Settings, client: Client) -> Path:
     """
     root = settings.source.parent / "generated"
     root.mkdir(mode=0o700, exist_ok=True)
+    # Files the containers mount are readable by anyone who can enter this directory.
+    root.chmod(0o700)
     output = root / "clients" / client.name
     output.mkdir(parents=True, exist_ok=True)
     return output

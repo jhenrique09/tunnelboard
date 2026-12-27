@@ -586,11 +586,26 @@ class RuntimePreparationTest(unittest.TestCase):
         # full generator leaves it.
         self.assertEqual((self.root / "generated").stat().st_mode & 0o777, 0o700)
 
-    def test_the_document_is_written_owner_only(self):
+    def test_the_container_can_read_its_files_inside_the_private_tree(self):
+        # Docker's container root owns none of these files and has no DAC_OVERRIDE.
+        keys = self.destination / "keys"
+        keys.mkdir(parents=True, mode=0o700)
+        (keys / "client.key").write_text("fixture", encoding="utf-8")
+        (keys / "client.key").chmod(0o600)
+
         prepare_runtime_configuration(
             self.settings, self.client, lambda _host: ["203.0.113.10"]
         )
-        self.assertEqual((self.destination / "driver.json").stat().st_mode & 0o777, 0o600)
+
+        mounted = [self.destination, *self.destination.rglob("*")]
+        self.assertIn(self.destination / "driver.json", mounted)
+        self.assertIn(keys / "client.key", mounted)
+        for path in mounted:
+            with self.subTest(path=path.relative_to(self.root)):
+                self.assertEqual(
+                    path.stat().st_mode & 0o777, 0o755 if path.is_dir() else 0o644
+                )
+        self.assertEqual((self.root / "generated").stat().st_mode & 0o777, 0o700)
 
     def test_a_symlink_cannot_be_mounted_as_the_container_resolver(self):
         output = self.root / "generated/clients/customer-a"
