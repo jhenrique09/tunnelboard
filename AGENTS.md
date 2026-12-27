@@ -123,8 +123,8 @@ evidence; it belongs to the future desktop shell, under its own review.
   (plus the reserved probe name, through the protected service channel only), and
   its trust is installed only in the user domain. The application configures that
   trust when the routing service the operator installed comes up, never overrides a
-  confirmation the system shows, and does not ask again once the operator refused or
-  removed it.
+  confirmation the system shows, and does not ask again once the operator refused
+  until the service is installed anew.
 - Prerequisite checks are read-only by default. Deep runtime probes and sing-box
   installation require an explicit operator action.
 - Install only the pinned sing-box release, verify its published checksum, and

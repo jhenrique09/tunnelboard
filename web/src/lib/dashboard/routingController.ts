@@ -10,7 +10,7 @@ import type {
 } from '#lib/api/types.ts';
 import { formatPlural, t, type MessageId } from '#lib/i18n.ts';
 import { userFacingError } from '#lib/userError.ts';
-import { setupCertificateNeedsNotice, uninstallLeftCertificateTrusted } from '#lib/backendNotices.ts';
+import { uninstallLeftCertificateTrusted } from '#lib/backendNotices.ts';
 import { serviceStateFrom, type DashboardState } from './dashboardState.svelte.ts';
 import type { DialogState } from './dialogState.svelte.ts';
 import type { StatusSync } from './statusSync.svelte.ts';
@@ -142,9 +142,9 @@ export class RoutingController {
       uac: 'page_service_authorization_windows',
       unsupported: 'page_service_authorization_generic'
     };
+    // Only where the system asks for a second confirmation.
     const certificateMessages: Record<string, MessageId> = {
       macos_administrator: 'page_service_certificate_macos',
-      polkit: 'page_service_certificate_linux',
       uac: 'page_service_certificate_windows'
     };
     const certificateMessage = certificateMessages[authorization];
@@ -205,9 +205,6 @@ export class RoutingController {
           this.dashboard.notice = updatedService
             ? t('page_service_updated_description')
             : t('page_routing_ready_description');
-          if (setupCertificateNeedsNotice(completed.result?.unavailable_page_certificate)) {
-            this.dashboard.notice = t('page_service_certificate_declined', { summary: this.dashboard.notice });
-          }
           if (restarted > 0) {
             this.dashboard.notice = formatPlural(
               restarted,
@@ -283,8 +280,7 @@ export class RoutingController {
         t('page_service_remove_failed')
       );
       if (uninstallLeftCertificateTrusted(completed?.result?.unavailable_page_certificate)) {
-        // The uninstall succeeded; only the page authority's trust is left behind,
-        // and Settings can still remove it from the recorded authority.
+        // The uninstall succeeded; only the page authority's trust is left behind.
         this.dashboard.noticeTitle = t('page_service_removed');
         this.dashboard.notice = t('page_service_certificate_left_trusted');
       }

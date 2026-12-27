@@ -31,15 +31,6 @@ export function restoreClearsNotice(names: readonly string[] | null | undefined)
   return names?.length ? t('route_history_restore_clears', { connections: quoted(names) }) : null;
 }
 
-/**
- * The page certificate was not trusted during routing setup. A decline, a service
- * that did not come up in time, and a failed trust all leave the same next step:
- * install it later from Settings.
- */
-export function setupCertificateNeedsNotice(outcome: unknown): boolean {
-  return outcome === 'declined' || outcome === 'unavailable' || outcome === 'failed';
-}
-
 /** Uninstall could not remove the page authority's trust before deleting it. */
 export function uninstallLeftCertificateTrusted(outcome: unknown): boolean {
   return outcome === 'left_trusted';

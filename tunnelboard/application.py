@@ -94,7 +94,6 @@ from .route_sync_service import RouteSyncNotification, RouteSyncService
 from .service_probes import ServiceProbeScheduler, ServiceProbeStateStore, default_service_probe_service
 from .routing_service import (
     RoutingServiceClient,
-    RoutingServiceRequestError,
     routing_service_config_sha256,
 )
 from .unavailable_page import (
@@ -460,7 +459,6 @@ class TunnelBoardApplication:
                 lambda settings, paths: RoutingServiceClient(settings, paths=paths, timeout=2.0),
                 paths=paths,
             )
-        self.unavailable_page_client_factory = unavailable_page_client_factory
         self.unavailable_page = (
             UnavailablePagePublisher(unavailable_page_client_factory)
             if unavailable_page_client_factory is not None
@@ -715,11 +713,8 @@ class TunnelBoardApplication:
         if self.unavailable_page is None:
             return
         try:
-            preferences = self.preferences.read()
-            enabled = preferences.unavailable_page
             https = bool(
-                enabled
-                and self.unavailable_trust is not None
+                self.unavailable_trust is not None
                 and self.unavailable_trust.trusted_cached(settings)
             )
             document = lease_document(
@@ -727,21 +722,19 @@ class TunnelBoardApplication:
                 statuses,
                 observations,
                 runtime_ready=bool(getattr(runtime, "ready", False)),
-                locale=effective_locale(preferences.locale),
+                locale=effective_locale(self.preferences.read().locale),
                 https=https,
-                enabled=enabled,
                 tracker=self.unavailable_parking,
             )
             self.unavailable_page.publish(settings, document)
             failure = getattr(self.unavailable_page, "last_error", None)
             if (
                 failure is None
-                and enabled
                 and self.unavailable_trust is not None
                 and self.unavailable_trust.claim_new_browsers()
             ):
                 self._unavailable_trust_due = True
-            if failure is None and enabled and self._unavailable_trust_due:
+            if failure is None and self._unavailable_trust_due:
                 self._unavailable_trust_due = False
                 # Off the monitor: the system may wait for the operator's answer.
                 threading.Thread(
@@ -769,25 +762,8 @@ class TunnelBoardApplication:
         except Exception as error:
             print(f"Unavailable-page certificate was not trusted: {error}", file=sys.stderr)
             return
-        if outcome != "installed":
-            return
-        if self.unavailable_page is not None:
+        if outcome == "installed" and self.unavailable_page is not None:
             self.unavailable_page.reset()
-        self._ask_to_reopen_browsers(trust)
-
-    def _ask_to_reopen_browsers(self, trust) -> None:
-        """A browser that was already open may not use the new certificate yet."""
-        if trust.store != "browsers" or self.notification_sink is None:
-            return
-        try:
-            locale = effective_locale(self.preferences.read().locale)
-            self.notification_sink(
-                localize(message("notification.unavailable_page.title"), locale),
-                localize(message("notification.unavailable_page.reopen_browsers"), locale),
-                None,
-            )
-        except Exception:
-            pass
 
     def _report_unavailable_page_failure(self, failure: str | None) -> None:
         """Log a lease failure once per distinct cause, and its recovery once."""
@@ -802,72 +778,6 @@ class TunnelBoardApplication:
             )
         elif previous is not None:
             print("Unavailable-page lease is published again", file=sys.stderr)
-
-    def unavailable_page_info(self) -> dict[str, object]:
-        settings = load_settings(self.config_path)
-        enabled = self.preferences.read().unavailable_page
-        info: dict[str, object] = {
-            "enabled": enabled,
-            "address": settings.unavailable_page,
-            "service_state": "unavailable",
-            "https": {"supported": False, "installed": False, "trusted": False},
-        }
-        if self.unavailable_page_client_factory is None:
-            return info
-        try:
-            status = self.unavailable_page_client_factory(settings).request("unavailable-status")
-            info["service_state"] = str(status.get("state", "inactive"))
-            info["parked"] = [
-                str(tag)[4:] for tag in status.get("parked", []) if str(tag).startswith("vpn-")
-            ]
-        except RoutingServiceRequestError as error:
-            # A service from before the page answers, but not to this action:
-            # the operator must update it, which is not "set up routing first".
-            if error.code == "unsupported_action":
-                info["service_state"] = "outdated"
-        except TunnelBoardError:
-            pass
-        if self.unavailable_trust is not None:
-            info["https"] = self.unavailable_trust.status(settings)
-        return info
-
-    def install_unavailable_page_certificate(self):
-        def work(update):
-            update("preparing_certificate", "operation.unavailable_page.preparing")
-            settings = load_settings(self.config_path)
-            if self.unavailable_trust is None:
-                raise TunnelBoardError("the routing service is not available")
-            update("trusting_certificate", "operation.unavailable_page.trusting")
-            result = self.unavailable_trust.install(settings)
-            if self.unavailable_page is not None:
-                self.unavailable_page.reset()
-            return result
-
-        return {
-            "operation": self._submit_operation(
-                "install_unavailable_page_certificate", work
-            ).to_dict()
-        }
-
-    def remove_unavailable_page_certificate(self):
-        def work(update):
-            update("removing_certificate", "operation.unavailable_page.removing")
-            settings = load_settings(self.config_path)
-            if self.unavailable_trust is None:
-                raise TunnelBoardError("the routing service is not available")
-            result = self.unavailable_trust.remove(settings)
-            # Removing trust from Settings is a decline: a later service update
-            # must not ask again.
-            self.unavailable_trust.remember_decline(settings, True)
-            if self.unavailable_page is not None:
-                self.unavailable_page.reset()
-            return result
-
-        return {
-            "operation": self._submit_operation(
-                "remove_unavailable_page_certificate", work
-            ).to_dict()
-        }
 
     def _observe_connections(self, settings):
         # Monitoring and UI requests must publish in the order they inspect.
@@ -1329,14 +1239,11 @@ class TunnelBoardApplication:
         show_in_tray: bool,
         start_at_login: bool,
         locale: str,
-        unavailable_page: bool | None = None,
     ) -> dict[str, bool | str]:
-        options = {} if unavailable_page is None else {"unavailable_page": unavailable_page}
         updated = self.preferences.update(
             show_in_tray=show_in_tray,
             start_at_login=start_at_login,
             locale=locale,
-            **options,
         ).to_dict()
         if self.preference_sink is not None:
             self.preference_sink(updated)
@@ -2529,11 +2436,12 @@ class TunnelBoardApplication:
             settings = load_settings(self.config_path)
             provider = self.host_tun_provider_factory(settings)
             certificate = "unchanged"
-            if provider.inspect().state in {"missing", "failed", "outdated"}:
+            state = provider.inspect().state
+            if state in {"missing", "failed", "outdated"}:
                 update("installing_service", "operation.service.installing")
                 provider.install()
                 certificate = self._trust_unavailable_page_after_service_install(
-                    settings, update
+                    settings, update, first_install=state == "missing"
                 )
             try:
                 revision = self.repository.initialize_history()
@@ -2564,33 +2472,33 @@ class TunnelBoardApplication:
             ).to_dict()
         }
 
-    def _trust_unavailable_page_after_service_install(self, settings, update) -> str:
+    def _trust_unavailable_page_after_service_install(
+        self, settings, update, *, first_install: bool = False
+    ) -> str:
         """Trust the page certificate right after the operator installs the service.
 
         The operator has just approved a native administrator prompt for the
         service, so the system's trust confirmation follows in the same action
         instead of when monitoring next sees the service. A declined or failed
-        trust never fails the service setup: Settings still offers the install.
+        trust never fails the service setup. A decline is remembered across updates;
+        installing a service that was not there asks again.
         """
         trust = self.unavailable_trust
         if trust is None or not trust.supported:
             return "unsupported"
         try:
-            if not self.preferences.read().unavailable_page:
-                return "disabled"
             # The service was just (re)started; probing before it listens would
             # read as "not trusted" and skip or misreport the prompt.
             if not trust.wait_until_available(settings):
                 return "unavailable"
-            outcome = trust.ensure(
+            if first_install:
+                trust.remember_decline(settings, False)
+            return trust.ensure(
                 settings,
                 lambda: update(
                     "trusting_certificate", "operation.unavailable_page.trusting"
                 ),
             )
-            if outcome == "installed":
-                self._ask_to_reopen_browsers(trust)
-            return outcome
         except UnavailablePageTrustDeclined:
             return "declined"
         except (TunnelBoardError, OSError, subprocess.SubprocessError, ValueError):
@@ -2637,8 +2545,7 @@ class TunnelBoardApplication:
 
         Uninstalling deletes the authority's key; a root left trusted after that
         is an orphan the operator would have to find in Keychain Access. A
-        declined or failed removal does not block the uninstall, and the recorded
-        authority lets Settings remove it later.
+        declined or failed removal does not block the uninstall.
         """
         trust = self.unavailable_trust
         if trust is None or not trust.supported:

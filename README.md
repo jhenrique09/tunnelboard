@@ -177,7 +177,7 @@ connection, explains why it is unavailable (stopped, starting, waiting for sign-
 a one-time code, a certificate confirmation, an image update, and so on), and says
 what to do next, instead of a connection error. The page follows the application
 language and the computer's light or dark appearance, and it reloads by itself once the
-connection is back. It is on by default and can be turned off in **Settings**.
+connection is back.
 
 - The routing service serves the page from its own process on the loopback
   `sing_box.unavailable_page` address. It answers only TCP port 80 and, when its
@@ -199,10 +199,10 @@ connection is back. It is on by default and can be turned off in **Settings**.
   issued only for names and addresses routed through a parked connection.
 - The application trusts that authority, for websites only and for the current user
   only, right after it installs or updates the routing service and whenever it finds
-  the service up without that trust, while the page is turned on. A refusal, or
-  **Settings → Remove certificate**, is remembered and never asked again; **Install
-  certificate** offers it again. Preparing an uninstall removes the trust. Without
-  it, HTTPS websites keep showing a connection error.
+  the service up without that trust. A refusal is remembered until the routing
+  service is removed and installed again. Removing the service or preparing an
+  uninstall removes the trust. Without it, HTTPS websites keep showing a connection
+  error.
 - On macOS the authority goes into the login keychain, and on Windows into the
   current user's root store. Each system shows its own confirmation, which no
   administrator approval can skip. Uninstalling the Windows package without

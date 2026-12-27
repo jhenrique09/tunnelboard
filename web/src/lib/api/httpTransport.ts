@@ -124,9 +124,6 @@ export function httpRequest(
     case 'stop_routing_service': return { path: '/api/v1/routing-service/stop', init: { method: 'POST' } };
     case 'uninstall_routing_service': return { path: '/api/v1/routing-service/uninstall', init: { method: 'POST' } };
     case 'prepare_uninstall': return { path: '/api/v1/application/uninstall-preparation', init: { method: 'POST' } };
-    case 'unavailable_page': return { path: '/api/v1/unavailable-page' };
-    case 'install_unavailable_page_certificate': return { path: '/api/v1/unavailable-page/certificate', init: { method: 'POST' } };
-    case 'remove_unavailable_page_certificate': return { path: '/api/v1/unavailable-page/certificate', init: { method: 'DELETE' } };
     case 'route_sync_status': return { path: `/api/v1/vpns/${client}/route-sync` };
     case 'route_sync_review': return { path: `/api/v1/vpns/${client}/route-sync/review` };
     case 'route_sync_check': return { path: `/api/v1/vpns/${client}/route-sync/check`, init: { method: 'POST' } };

@@ -293,10 +293,6 @@ class ParkingTracker:
         # tag -> [parked reason, last healthy, unhealthy count, inconclusive count]
         self._entries: dict[str, list[Any]] = {}
 
-    def reset(self) -> None:
-        with self._lock:
-            self._entries.clear()
-
     def reasons(
         self,
         clients: Sequence[Any],
@@ -342,15 +338,14 @@ def lease_document(
     runtime_ready: bool,
     locale: str,
     https: bool,
-    enabled: bool,
     tracker: ParkingTracker | None = None,
 ) -> dict[str, Any]:
     parked: dict[str, str] = {}
-    if enabled and tracker is not None:
+    if tracker is not None:
         parked = tracker.reasons(
             clients, statuses, observations, runtime_ready=runtime_ready
         )
-    elif enabled:
+    else:
         for client in clients:
             state = statuses.get(client.name)
             observation = observations.get(client.name)
@@ -359,12 +354,10 @@ def lease_document(
             reason = parked_reason(str(state.status), observation, runtime_ready)
             if reason is not None:
                 parked[client.tag] = reason
-    elif tracker is not None:
-        tracker.reset()
     return {
         "ttl_seconds": LEASE_TTL_SECONDS,
         "locale": locale if locale in {"en", "pt-BR"} else "en",
-        "https": bool(https and enabled),
+        "https": https,
         "parked": parked,
     }
 
@@ -472,9 +465,6 @@ class UnavailablePageTrust:
     browser using the system trust store would decide.
     """
 
-    # What the trust covers, for the interface: the whole system or the browsers.
-    store = "system"
-
     def __init__(
         self,
         client_factory: ClientFactory,
@@ -533,7 +523,7 @@ class UnavailablePageTrust:
     def remember_decline(self, settings: Any, declined: bool) -> None:
         """Stop, or resume, trusting the authority whenever the service comes up.
 
-        Only an explicit request from Settings clears a remembered decline.
+        Installing a routing service that was not there clears a remembered decline.
         """
         path = self._decline_path(settings)
         if not declined:
@@ -710,23 +700,16 @@ class UnavailablePageTrust:
             return {"supported": False, "installed": False, "trusted": False}
         try:
             installed = self._certificate(settings, "read").get("certificate") is not None
-        except TunnelBoardError as error:
-            outdated = getattr(error, "code", None) == "unsupported_action"
+        except TunnelBoardError:
             return {
                 "supported": True,
+                "available": False,
                 "installed": False,
                 "trusted": False,
-                "available": False,
-                # Lets the interface ask for a service update rather than for
-                # routing to be set up. `service_outdated` is kept for clients
-                # that predate `reason`.
-                "reason": "service_outdated" if outdated else "service_unavailable",
-                "service_outdated": outdated,
             }
         return {
             "supported": True,
             "available": True,
-            "store": self.store,
             "installed": installed,
             "trusted": installed and self.trusted(settings),
         }
@@ -785,8 +768,7 @@ class UnavailablePageTrust:
             accepted = self._add(paths["authority"])
         self._forget()
         if not accepted:
-            # Remembered so a later service update does not ask again; asking
-            # from Settings always prompts.
+            # Remembered so a later start or service update does not ask again.
             self.remember_decline(settings, True)
             raise UnavailablePageTrustDeclined(
                 "the certificate was not trusted; the request was cancelled or refused"

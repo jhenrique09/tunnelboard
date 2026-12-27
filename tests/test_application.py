@@ -632,7 +632,7 @@ class TunnelBoardApplicationTestCase(unittest.TestCase):
                 second.join(2)
         self.assertEqual(published, ["first-observer", "second-observer"])
 
-    def test_the_unavailable_page_lease_follows_monitoring_and_the_preference(self):
+    def test_the_unavailable_page_lease_follows_monitoring(self):
         class Client:
             def __init__(self):
                 self.requests = []
@@ -647,9 +647,6 @@ class TunnelBoardApplicationTestCase(unittest.TestCase):
 
             def claim_new_browsers(self):
                 return False
-
-            def status(self, _settings):
-                return {"supported": True, "available": True, "installed": True, "trusted": True}
 
         configuration = empty_configuration()
         configuration["clients"] = [
@@ -683,41 +680,6 @@ class TunnelBoardApplicationTestCase(unittest.TestCase):
             self.assertEqual(action, "unavailable-lease")
             self.assertEqual(payload["lease"]["parked"], {"vpn-alpha": "stopped"})
             self.assertTrue(payload["lease"]["https"])
-
-            application.update_application_preferences(
-                show_in_tray=True, start_at_login=False, locale="system", unavailable_page=False
-            )
-            application.poll_connections()
-            self.assertEqual(client.requests[-1][1]["lease"]["parked"], {})
-            self.assertFalse(client.requests[-1][1]["lease"]["https"])
-
-        info = application.unavailable_page_info()
-        self.assertEqual(info["enabled"], False)
-        self.assertEqual(info["service_state"], "listening")
-        self.assertEqual(info["parked"], ["alpha"])
-        self.assertTrue(info["https"]["trusted"])
-
-    def test_an_outdated_routing_service_is_not_reported_as_missing_routing(self):
-        from tunnelboard.routing_service import RoutingServiceRequestError
-
-        class Client:
-            def __init__(self, error):
-                self.error = error
-
-            def request(self, _action, **_payload):
-                raise self.error
-
-        outdated = Client(RoutingServiceRequestError("unsupported_action", "unsupported"))
-        application = TunnelBoardApplication(
-            self.config,
-            operation_executor=self.executor,
-            unavailable_page_client_factory=lambda _settings: outdated,
-            unavailable_page_trust=None,
-        )
-        application.unavailable_trust = None
-        self.assertEqual(application.unavailable_page_info()["service_state"], "outdated")
-        outdated.error = TunnelBoardError("the routing service is not available")
-        self.assertEqual(application.unavailable_page_info()["service_state"], "unavailable")
 
     def test_a_lease_failure_is_logged_once_per_cause(self):
         import contextlib
@@ -768,7 +730,6 @@ class TunnelBoardApplicationTestCase(unittest.TestCase):
                 self.fail = fail
                 self.installs = 0
                 self.probes = 0
-                self.store = "browsers"
 
             def wait_until_available(self, _settings):
                 return self.ready
@@ -779,6 +740,9 @@ class TunnelBoardApplicationTestCase(unittest.TestCase):
             def trusted(self, _settings, *, refresh=False):
                 self.probes += 1
                 return self.state
+
+            def remember_decline(self, _settings, declined):
+                self.declined_before = declined
 
             def ensure(self, settings, before=None):
                 return UnavailablePageTrust.ensure(self, settings, before)
@@ -818,7 +782,7 @@ class TunnelBoardApplicationTestCase(unittest.TestCase):
         self.assertEqual(application.unavailable_trust.installs, 1)
         self.assertEqual(updates, ["trusting_certificate"])
         self.assertEqual(publisher.resets, 1, "the next lease must announce HTTPS")
-        self.assertEqual(len(notices), 1, "open browsers must be reopened")
+        self.assertEqual(notices, [], "trusting the certificate is not announced")
 
         application.unavailable_trust = Trust(trusted=True)
         self.assertEqual(
@@ -826,7 +790,7 @@ class TunnelBoardApplicationTestCase(unittest.TestCase):
             "trusted",
         )
         self.assertEqual(application.unavailable_trust.installs, 0)
-        self.assertEqual(len(notices), 1)
+        self.assertEqual(notices, [])
 
         application.unavailable_trust = Trust(refuse=True)
         self.assertEqual(
@@ -843,6 +807,14 @@ class TunnelBoardApplicationTestCase(unittest.TestCase):
             "declined",
         )
         self.assertEqual(trust.installs, 1, "a remembered decline must not prompt again")
+        trust.refuse = False
+        self.assertEqual(
+            application._trust_unavailable_page_after_service_install(
+                settings, update, first_install=True
+            ),
+            "installed",
+            "installing the service anew is how the operator changes that answer",
+        )
 
         application.unavailable_trust = Trust(ready=False)
         self.assertEqual(
@@ -864,16 +836,6 @@ class TunnelBoardApplicationTestCase(unittest.TestCase):
             application._trust_unavailable_page_after_service_install(settings, update),
             "unsupported",
         )
-
-        application.update_application_preferences(
-            show_in_tray=True, start_at_login=False, locale="system", unavailable_page=False
-        )
-        application.unavailable_trust = Trust()
-        self.assertEqual(
-            application._trust_unavailable_page_after_service_install(settings, update),
-            "disabled",
-        )
-        self.assertEqual(application.unavailable_trust.installs, 0)
 
     def test_a_routing_service_that_comes_up_gets_its_certificate_trusted(self):
         autostart = SimpleNamespace(
@@ -904,7 +866,6 @@ class TunnelBoardApplicationTestCase(unittest.TestCase):
         new_browsers = []
         application.unavailable_trust = SimpleNamespace(
             supported=True,
-            store="browsers",
             ensure=ensure,
             trusted_cached=lambda _s: False,
             claim_new_browsers=lambda: bool(new_browsers) and new_browsers.pop(),
@@ -925,7 +886,6 @@ class TunnelBoardApplicationTestCase(unittest.TestCase):
             poll(None)
             self.assertEqual(asked, ["installed"], "asked once while the service stays up")
             self.assertEqual(publisher.resets, 1, "the next lease must announce HTTPS")
-            self.assertEqual(len(notices), 1, "open browsers must be reopened")
             poll("service down")
             poll(None)
             self.assertEqual(asked, ["installed", "trusted"])
@@ -933,20 +893,12 @@ class TunnelBoardApplicationTestCase(unittest.TestCase):
                 poll("service down")
                 poll(None)
             self.assertEqual(len(asked), 4)
-            self.assertEqual(len(notices), 1)
             outcomes.append("installed")
             new_browsers.append(True)
             poll(None)
             poll(None)
             self.assertEqual(asked[4:], ["installed"], "a new browser needs the certificate")
-            self.assertEqual(len(notices), 2)
-
-            application.update_application_preferences(
-                show_in_tray=True, start_at_login=False, locale="system", unavailable_page=False
-            )
-            poll("service down")
-            poll(None)
-            self.assertEqual(len(asked), 5, "a page turned off needs no certificate")
+            self.assertEqual(notices, [], "the page needs no announcement")
 
     def test_tests_never_reach_the_installed_routing_service(self):
         application = TunnelBoardApplication(
@@ -1147,7 +1099,7 @@ class TunnelBoardApplicationTestCase(unittest.TestCase):
 
         self.assertEqual(
             application.application_preferences(),
-            {"show_in_tray": True, "start_at_login": False, "locale": "system", "unavailable_page": True},
+            {"show_in_tray": True, "start_at_login": False, "locale": "system"},
         )
         self.assertTrue(application.reconcile_autostart_at_startup())
         self.assertEqual(preferences.reconciled, 1)
@@ -1157,11 +1109,11 @@ class TunnelBoardApplicationTestCase(unittest.TestCase):
                 start_at_login=True,
                 locale="pt-BR",
             ),
-            {"show_in_tray": False, "start_at_login": True, "locale": "pt-BR", "unavailable_page": True},
+            {"show_in_tray": False, "start_at_login": True, "locale": "pt-BR"},
         )
         self.assertEqual(
             preference_updates,
-            [{"show_in_tray": False, "start_at_login": True, "locale": "pt-BR", "unavailable_page": True}],
+            [{"show_in_tray": False, "start_at_login": True, "locale": "pt-BR"}],
         )
 
     def test_a_sign_in_countdown_does_not_publish_a_status_change(self):

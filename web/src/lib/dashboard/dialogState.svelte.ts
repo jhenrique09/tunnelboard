@@ -41,9 +41,6 @@ export interface DialogHandlers {
   connectionsImported: (operation: OperationRecord) => void;
   saveApplicationPreferences: (preferences: ApplicationPreferences, theme: ThemePreference) => void;
   prepareApplicationUninstall: () => void;
-  installUnavailablePageCertificate: () => void;
-  removeUnavailablePageCertificate: () => void;
-  refreshUnavailablePage: () => void;
   closeApplicationSettings: () => void;
 }
 

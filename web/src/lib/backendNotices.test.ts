@@ -11,7 +11,6 @@ import {
   omittedCredentialsNotice,
   restoreClearsNotice,
   routingHistoryAvailable,
-  setupCertificateNeedsNotice,
   uninstallLeftCertificateTrusted,
   unsupportedHostRouting
 } from './backendNotices';
@@ -108,13 +107,7 @@ describe('backend result notices', () => {
     expect(notice).toContain('favorite services');
   });
 
-  it('gives a declined, unavailable or failed certificate trust the same notice', () => {
-    for (const outcome of ['declined', 'unavailable', 'failed']) {
-      expect(setupCertificateNeedsNotice(outcome)).toBe(true);
-    }
-    for (const outcome of ['trusted', 'installed', 'disabled', 'unsupported', 'unchanged', undefined]) {
-      expect(setupCertificateNeedsNotice(outcome)).toBe(false);
-    }
+  it('reports a certificate that stayed trusted after uninstalling the service', () => {
     expect(uninstallLeftCertificateTrusted('left_trusted')).toBe(true);
     expect(uninstallLeftCertificateTrusted('removed')).toBe(false);
     expect(uninstallLeftCertificateTrusted('unsupported')).toBe(false);

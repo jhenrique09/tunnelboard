@@ -53,8 +53,6 @@ NEW_DATABASE_SETTLE_SECONDS = 5.0
 class LinuxUnavailablePageTrust(UnavailablePageTrust):
     """Trust the service's authority for websites in the user's NSS databases."""
 
-    store = "browsers"
-
     def __init__(
         self,
         client_factory,

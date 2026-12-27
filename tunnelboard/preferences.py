@@ -31,25 +31,9 @@ class ApplicationPreferences:
     show_in_tray: bool = True
     start_at_login: bool = False
     locale: str = "system"
-    # Routed websites show TunnelBoard's page while their connection is down.
-    unavailable_page: bool = True
 
     def to_dict(self) -> dict[str, bool | str]:
         return asdict(self)
-
-
-def unavailable_page_enabled(path: Path) -> bool:
-    """Read only the unavailable-page preference, defaulting to on.
-
-    For read-only callers such as the prerequisite check, which must not fail
-    because the preference file is missing or was written by another release.
-    """
-    try:
-        document = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeError, json.JSONDecodeError):
-        return True
-    value = document.get("unavailable_page", True) if isinstance(document, dict) else True
-    return value if isinstance(value, bool) else True
 
 
 class PreferenceService:
@@ -73,7 +57,6 @@ class PreferenceService:
                 preferences.show_in_tray,
                 preferences.start_at_login,
                 preferences.locale,
-                preferences.unavailable_page,
             )
         return changed
 
@@ -83,14 +66,9 @@ class PreferenceService:
         show_in_tray: bool,
         start_at_login: bool,
         locale: str = "system",
-        unavailable_page: bool | None = None,
     ) -> ApplicationPreferences:
         if locale not in SUPPORTED_PREFERENCES:
             raise TunnelBoardError("application locale is invalid")
-        if unavailable_page is None:
-            unavailable_page = self.read().unavailable_page
-        if not isinstance(unavailable_page, bool):
-            raise TunnelBoardError("the unavailable page preference is invalid")
         previous_autostart = self.autostart.enabled()
         if start_at_login:
             if previous_autostart:
@@ -100,7 +78,7 @@ class PreferenceService:
         elif previous_autostart:
             self.autostart.disable()
         try:
-            self._write(show_in_tray, start_at_login, locale, unavailable_page)
+            self._write(show_in_tray, start_at_login, locale)
         except Exception:
             if start_at_login != previous_autostart:
                 try:
@@ -144,21 +122,15 @@ class PreferenceService:
                 ),
                 True,
             )
-        unavailable_page = document.get("unavailable_page", True)
-        if not isinstance(unavailable_page, bool):
-            raise TunnelBoardError("application preferences are invalid")
         locale = document["locale"]
         if locale not in SUPPORTED_PREFERENCES:
             # A language added by a newer release falls back to the system one.
             locale = "system"
-        # A missing unavailable_page means its default; the file is not rewritten
-        # just to add it, so an older release can still read it.
         return (
             ApplicationPreferences(
                 show_in_tray=document["show_in_tray"],
                 start_at_login=document["start_at_login"],
                 locale=locale,
-                unavailable_page=unavailable_page,
             ),
             False,
         )
@@ -179,7 +151,6 @@ class PreferenceService:
         show_in_tray: bool,
         start_at_login: bool,
         locale: str,
-        unavailable_page: bool = True,
     ) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         if os.name != "nt":
@@ -199,7 +170,6 @@ class PreferenceService:
                         "show_in_tray": show_in_tray,
                         "start_at_login": start_at_login,
                         "locale": locale,
-                        "unavailable_page": unavailable_page,
                     },
                     stream,
                     indent=2,

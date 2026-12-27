@@ -47,7 +47,7 @@ class PreferenceServiceTestCase(unittest.TestCase):
     def test_defaults_to_tray_enabled_and_login_start_disabled(self):
         self.assertEqual(
             self.service.read().to_dict(),
-            {"show_in_tray": True, "start_at_login": False, "locale": "system", "unavailable_page": True},
+            {"show_in_tray": True, "start_at_login": False, "locale": "system"},
         )
 
     def test_update_persists_app_owned_value_and_delegates_login_start(self):
@@ -55,12 +55,12 @@ class PreferenceServiceTestCase(unittest.TestCase):
 
         self.assertEqual(
             result.to_dict(),
-            {"show_in_tray": False, "start_at_login": True, "locale": "system", "unavailable_page": True},
+            {"show_in_tray": False, "start_at_login": True, "locale": "system"},
         )
         self.assertEqual(self.autostart.calls, ["enable"])
         self.assertEqual(
             json.loads(self.path.read_text(encoding="utf-8")),
-            {"show_in_tray": False, "start_at_login": True, "locale": "system", "unavailable_page": True},
+            {"show_in_tray": False, "start_at_login": True, "locale": "system"},
         )
         if os.name != "nt":
             self.assertEqual(self.path.stat().st_mode & 0o777, 0o600)
@@ -68,7 +68,7 @@ class PreferenceServiceTestCase(unittest.TestCase):
         disabled = self.service.update(show_in_tray=True, start_at_login=False)
         self.assertEqual(
             disabled.to_dict(),
-            {"show_in_tray": True, "start_at_login": False, "locale": "system", "unavailable_page": True},
+            {"show_in_tray": True, "start_at_login": False, "locale": "system"},
         )
         self.assertEqual(self.autostart.calls, ["enable", "disable"])
 
@@ -94,7 +94,7 @@ class PreferenceServiceTestCase(unittest.TestCase):
         self.assertEqual(self.autostart.calls, ["reconcile"])
         self.assertEqual(
             json.loads(self.path.read_text(encoding="utf-8")),
-            {"show_in_tray": False, "start_at_login": True, "locale": "system", "unavailable_page": True},
+            {"show_in_tray": False, "start_at_login": True, "locale": "system"},
         )
 
     def test_locale_allowlist_is_persisted_and_applies_immediately(self):
@@ -150,26 +150,7 @@ class UnavailablePagePreferenceTestCase(unittest.TestCase):
     def tearDown(self):
         self.temporary.cleanup()
 
-    def test_the_page_is_on_by_default_and_survives_other_updates(self):
-        self.assertTrue(self.service.read().unavailable_page)
-        self.service.update(show_in_tray=True, start_at_login=False, unavailable_page=False)
-        self.assertFalse(self.service.read().unavailable_page)
-        # An update that does not mention the page keeps the operator's choice.
-        self.service.update(show_in_tray=False, start_at_login=False, locale="pt-BR")
-        self.assertFalse(self.service.read().unavailable_page)
-        self.assertEqual(
-            json.loads(self.path.read_text(encoding="utf-8"))["unavailable_page"], False
-        )
-
-    def test_a_document_written_before_the_page_reads_as_enabled(self):
-        self.path.parent.mkdir(parents=True)
-        self.path.write_text(
-            '{"show_in_tray": true, "start_at_login": false, "locale": "en"}',
-            encoding="utf-8",
-        )
-        self.assertTrue(self.service.read().unavailable_page)
-
-    def test_a_document_without_the_page_is_not_rewritten_to_add_it(self):
+    def test_a_complete_document_is_not_rewritten_at_startup(self):
         # An older release refused keys it did not know, so adding one eagerly
         # broke it after a downgrade.
         self.path.parent.mkdir(parents=True)
@@ -178,7 +159,7 @@ class UnavailablePagePreferenceTestCase(unittest.TestCase):
         self.service.reconcile_autostart()
         self.assertEqual(self.path.read_text(encoding="utf-8"), original)
 
-    def test_keys_and_languages_from_a_newer_release_are_tolerated_and_kept(self):
+    def test_keys_and_languages_from_another_release_are_tolerated_and_kept(self):
         self.path.parent.mkdir(parents=True)
         self.path.write_text(
             json.dumps(
@@ -194,21 +175,9 @@ class UnavailablePagePreferenceTestCase(unittest.TestCase):
         )
         preferences = self.service.read()
         self.assertEqual(preferences.locale, "system")
-        self.assertFalse(preferences.unavailable_page)
         self.service.update(show_in_tray=False, start_at_login=False, locale="en")
         document = json.loads(self.path.read_text(encoding="utf-8"))
         self.assertEqual(document["future_option"], {"nested": 1})
         self.assertEqual(document["locale"], "en")
-
-    def test_an_invalid_page_value_is_rejected(self):
-        self.path.parent.mkdir(parents=True)
-        self.path.write_text(
-            '{"show_in_tray": true, "start_at_login": false, "locale": "en", "unavailable_page": "yes"}',
-            encoding="utf-8",
-        )
-        with self.assertRaises(TunnelBoardError):
-            self.service.read()
-        with self.assertRaises(TunnelBoardError):
-            PreferenceService(Path(self.temporary.name) / "other.json", FakeAutostart()).update(
-                show_in_tray=True, start_at_login=False, unavailable_page="yes"
-            )
+        # The help page can no longer be turned off; an older release still reads this.
+        self.assertIs(document["unavailable_page"], False)

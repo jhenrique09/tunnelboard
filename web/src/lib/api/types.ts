@@ -60,31 +60,6 @@ export interface ApplicationPreferences {
   show_in_tray: boolean;
   start_at_login: boolean;
   locale: 'system' | 'en' | 'pt-BR';
-  unavailable_page: boolean;
-}
-
-/** The page routed websites show while their connection is not healthy. */
-export interface UnavailablePageInfo {
-  enabled: boolean;
-  address: string;
-  service_state: 'listening' | 'inactive' | 'failed' | 'unavailable' | 'outdated';
-  parked?: string[];
-  https: {
-    supported: boolean;
-    available?: boolean;
-    /**
-     * Why `available` is false: the routing service is missing or not running
-     * (`service_unavailable`), or too old to answer certificate requests
-     * (`service_outdated`). Absent from backends that predate it.
-     */
-    reason?: 'service_unavailable' | 'service_outdated';
-    /** Older spelling of `reason === 'service_outdated'`; kept by the backend. */
-    service_outdated?: boolean;
-    /** What trusts the certificate: the system, or only the user's browsers (Linux). */
-    store?: 'system' | 'browsers';
-    installed: boolean;
-    trusted: boolean;
-  };
 }
 
 export interface ConnectionArchiveExport {

@@ -87,7 +87,7 @@ class LinuxTrustTestCase(unittest.TestCase):
         status = self.trust.install(self.settings)
         self.assertEqual(
             status,
-            {"supported": True, "available": True, "store": "browsers",
+            {"supported": True, "available": True,
              "installed": True, "trusted": True},
         )
         self.assertEqual(self.shared.stat().st_mode & 0o777, 0o700)

@@ -127,7 +127,7 @@ class LeaseDocumentTestCase(unittest.TestCase):
     def test_only_unhealthy_connections_are_parked(self):
         document = lease_document(
             self.clients, self.statuses, self.observations,
-            runtime_ready=True, locale="pt-BR", https=True, enabled=True,
+            runtime_ready=True, locale="pt-BR", https=True,
         )
         self.assertEqual(
             document,
@@ -139,12 +139,11 @@ class LeaseDocumentTestCase(unittest.TestCase):
             },
         )
 
-    def test_turning_the_page_off_parks_nothing(self):
+    def test_an_unknown_language_falls_back_to_english(self):
         document = lease_document(
             self.clients, self.statuses, self.observations,
-            runtime_ready=True, locale="xx", https=True, enabled=False,
+            runtime_ready=True, locale="xx", https=False,
         )
-        self.assertEqual(document["parked"], {})
         self.assertFalse(document["https"])
         self.assertEqual(document["locale"], "en")
 
@@ -193,17 +192,6 @@ class ParkingTrackerTestCase(unittest.TestCase):
             parked = self.observe("stopped", stopped)
         self.assertEqual(parked, {"vpn-customer-a": "stopped"})
         self.assertEqual(self.observe("unknown", failed_batch), {"vpn-customer-a": "stopped"})
-
-    def test_a_disabled_page_resets_the_tracker(self):
-        stopped = observation(status="stopped", container_running=False, identity="missing")
-        self.observe("stopped", stopped)
-        document = lease_document(
-            self.clients, {"customer-a": SimpleNamespace(status="stopped")},
-            {"customer-a": stopped}, runtime_ready=True, locale="en", https=False,
-            enabled=False, tracker=self.tracker,
-        )
-        self.assertEqual(document["parked"], {})
-        self.assertEqual(self.observe("connected", observation()), {})
 
 
 class FakeClient:
@@ -373,24 +361,9 @@ class TrustTestCase(unittest.TestCase):
         verify = [call for call in inner.calls if call[1] == "verify-cert"]
         self.assertEqual(len(verify), 1, "one refresh at a time")
 
-    def test_an_outdated_service_is_reported_as_outdated(self):
-        trust = self.trust(RecordingRunner())
-        self.client.error = RoutingServiceRequestError(
-            "unsupported_action", "the routing service does not support this action"
-        )
-        outdated = trust.status(self.settings)
-        self.assertFalse(outdated["available"])
-        self.assertEqual(outdated["reason"], "service_outdated")
-        self.assertTrue(outdated["service_outdated"])
-        self.client.error = TunnelBoardError("the routing service is not available")
-        missing = trust.status(self.settings)
-        self.assertFalse(missing["available"])
-        self.assertEqual(missing["reason"], "service_unavailable")
-        self.assertFalse(missing["service_outdated"])
-
     def test_an_untrusted_authority_is_reported(self):
         trust = self.trust(RecordingRunner({"verify-cert": 1}))
-        self.assertEqual(trust.status(self.settings), {"supported": True, "available": True, "store": "system", "installed": True, "trusted": False})
+        self.assertEqual(trust.status(self.settings), {"supported": True, "available": True, "installed": True, "trusted": False})
 
     def test_install_trusts_for_ssl_in_the_login_keychain_only(self):
         runner = RecordingRunner()

@@ -64,7 +64,7 @@ describe('prerequisite check wording', () => {
     expect(prerequisiteCheckTitle(busy)).toBe(t('prerequisite_unavailable_page_port'));
     expect(prerequisiteCheckMessage(ready, 0)).toContain('127.0.0.1:9091');
     expect(prerequisiteCheckMessage(busy, 0)).toContain('already in use');
-    expect(prerequisiteCheckRemediation(busy)).toContain('Settings');
+    expect(prerequisiteCheckRemediation(busy)).toContain('sing_box.unavailable_page');
   });
 
   it('keeps neutral wording for a check this build does not know', () => {

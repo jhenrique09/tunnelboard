@@ -26,7 +26,6 @@ from .core import (
 from .app_paths import ApplicationPaths, DEFAULT_PATHS, RuntimeEnvironment
 from .credentials import CredentialStore, CredentialStoreReadiness, create_credential_store
 from .errors import TunnelBoardError
-from .preferences import unavailable_page_enabled as read_unavailable_page_preference
 from .localization import effective_locale, localize, message
 from .process import run
 from .runtime import (
@@ -177,7 +176,6 @@ def check_prerequisites(
     runtime_resolver: RuntimeResolver | None = None,
     credential_store: CredentialStore | None = None,
     paths: ApplicationPaths | None = None,
-    unavailable_page_enabled: bool | None = None,
 ) -> PrerequisiteReport:
     checks: list[CheckResult] = []
     project_root = config_path.resolve().parent
@@ -427,11 +425,7 @@ def check_prerequisites(
                 },
             )
         )
-        if unavailable_page_enabled is None:
-            unavailable_page_enabled = read_unavailable_page_preference(
-                selected_paths.preferences
-            )
-        if settings.clients and unavailable_page_enabled:
+        if settings.clients:
             # The page is a courtesy, so its port is a warning and never blocks:
             # without it routed websites keep their previous behavior.
             page_host, page_port_text = settings.unavailable_page.rsplit(":", 1)
@@ -449,8 +443,8 @@ def check_prerequisites(
                     ),
                     None
                     if page_free
-                    else "Stop the conflicting process, set sing_box.unavailable_page "
-                    "to a free port, or turn the unavailable page off in Settings.",
+                    else "Stop the conflicting process or set sing_box.unavailable_page "
+                    "to a free port.",
                     details={"binding": settings.unavailable_page},
                 )
             )

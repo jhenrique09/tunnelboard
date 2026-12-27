@@ -425,7 +425,7 @@ class PrerequisiteTestCase(unittest.TestCase):
         )
 
 
-    def test_the_unavailable_page_port_is_a_warning_skipped_while_the_page_is_off(self):
+    def test_a_busy_unavailable_page_port_is_only_a_warning(self):
         runtime = RuntimeAdapter("docker", "docker", "docker-engine")
         with tempfile.TemporaryDirectory() as temporary:
             config = self.make_project_with_client(temporary)
@@ -440,25 +440,17 @@ class PrerequisiteTestCase(unittest.TestCase):
                     side_effect=TunnelBoardError("no service here"),
                 ),
             ):
-                enabled = check_prerequisites(
+                report = check_prerequisites(
                     config,
                     runner=RecordingRunner(),
                     runtime_resolver=lambda _preference: runtime,
-                    unavailable_page_enabled=True,
-                )
-                disabled = check_prerequisites(
-                    config,
-                    runner=RecordingRunner(),
-                    runtime_resolver=lambda _preference: runtime,
-                    unavailable_page_enabled=False,
                 )
 
-        ports = next(item for item in enabled.checks if item.id == "local_ports")
+        ports = next(item for item in report.checks if item.id == "local_ports")
         self.assertEqual(ports.status, "ready")
-        page = next(item for item in enabled.checks if item.id == "unavailable_page_port")
+        page = next(item for item in report.checks if item.id == "unavailable_page_port")
         self.assertEqual(page.status, "warning")
         self.assertFalse(page.required)
-        self.assertNotIn("unavailable_page_port", [item.id for item in disabled.checks])
 
 if __name__ == "__main__":
     unittest.main()

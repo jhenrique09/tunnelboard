@@ -59,7 +59,6 @@ class WindowsTrustTest(unittest.TestCase):
     def test_the_authority_is_trusted_and_removed_again(self):
         self.assertEqual(self.trust.ensure(self.settings), "installed")
         self.assertIn((AUTHORITY, True), self.store.items)
-        self.assertEqual(self.trust.status(self.settings)["store"], "system")
         self.assertEqual(self.trust.ensure(self.settings), "trusted")
         self.trust.remove(self.settings)
         self.assertEqual(self.store.items, [(b"another certificate", True)])

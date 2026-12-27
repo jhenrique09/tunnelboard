@@ -448,9 +448,6 @@
   themePreference={settings.theme}
   savingPreferences={settings.saving}
   settingsFailure={settings.failure}
-  unavailablePage={settings.unavailablePage}
-  unavailablePageLoad={settings.unavailablePageLoad}
-  certificateBusy={settings.certificateBusy}
   handlers={{
     applyReviewedRoutes: (force, review) => void routing.performRouteApply(force, review),
     routingRevisionRestored: () => void routing.routingRevisionRestored(),
@@ -467,9 +464,6 @@
     connectionsImported: (operation) => void connectionsImported(operation),
     saveApplicationPreferences: (nextPreferences, nextTheme) => void settings.save(nextPreferences, nextTheme),
     prepareApplicationUninstall: () => settings.prepareUninstall(),
-    installUnavailablePageCertificate: () => settings.installCertificate(),
-    removeUnavailablePageCertificate: () => settings.removeCertificate(),
-    refreshUnavailablePage: () => void settings.refreshUnavailablePage(),
     closeApplicationSettings: () => settings.close()
   }}
 />

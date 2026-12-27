@@ -252,11 +252,11 @@ class ApiTestCase(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(
             current.json(),
-            {"show_in_tray": True, "start_at_login": False, "locale": "system", "unavailable_page": True},
+            {"show_in_tray": True, "start_at_login": False, "locale": "system"},
         )
         self.assertEqual(
             updated.json(),
-            {"show_in_tray": False, "start_at_login": True, "locale": "pt-BR", "unavailable_page": True},
+            {"show_in_tray": False, "start_at_login": True, "locale": "pt-BR"},
         )
         self.assertEqual(invalid.status_code, 422)
 
