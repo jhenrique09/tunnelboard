@@ -26,11 +26,12 @@ from .app_paths import ApplicationPaths, DEFAULT_PATHS
 from .application import CONNECTION_MONITOR_INTERVAL_SECONDS, TunnelBoardApplication
 from .desktop_bridge import DesktopBridge
 from .desktop_clipboard import read_desktop_clipboard
-from .desktop_linux import LinuxDesktopWindow
+from .desktop_linux import LinuxDesktopWindow, linux_web_engine_version
 from .desktop_logging import desktop_output
 from .core import load_settings
 from .errors import TunnelBoardError
 from .localization import effective_locale, localize, message, system_locale
+from .process import restore_library_path
 from .single_instance import SingleInstance
 from .tray import (
     AutostartManager,
@@ -1302,6 +1303,8 @@ def frozen_diagnostics(paths: ApplicationPaths) -> dict[str, object]:
     import pystray  # noqa: F401
     import webview  # noqa: F401
 
+    web_engine = linux_web_engine_version() if platform.system() == "Linux" else None
+
     from .embedded_images import (
         catalogue_archive,
         parse_catalogue,
@@ -1333,10 +1336,13 @@ def frozen_diagnostics(paths: ApplicationPaths) -> dict[str, object]:
         "forbidden_imports": forbidden_imports,
         "credential_backend": credential_backend,
         "credential_store": credential_store.readiness().value,
+        **({"web_engine": web_engine} if web_engine is not None else {}),
     }
 
 
 def main(arguments: list[str] | None = None) -> int:
+    if platform.system() == "Linux":
+        restore_library_path()
     options = build_parser().parse_args(arguments)
     if options.app_data and getattr(sys, "frozen", False):
         print(

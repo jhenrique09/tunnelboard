@@ -17,6 +17,8 @@ from __future__ import annotations
 import json
 from typing import Any, Callable
 
+from .errors import TunnelBoardError
+
 
 # The desktop entry's name without `.desktop`. Shells match a running window to its
 # launcher, and therefore to its icon, by this identifier.
@@ -59,6 +61,28 @@ def load_gtk() -> Any:
     modules.Gdk, modules.GLib, modules.Gtk = Gdk, GLib, Gtk
     modules.WebKit = webkit
     return modules
+
+
+def linux_web_engine_version() -> str:
+    """Load the system's WebKitGTK the way the window does and return its version.
+
+    Importing pywebview alone does not load it, so a package whose libraries conflict
+    with the distribution's would otherwise pass every check and never open.
+    """
+    try:
+        from webview.platforms.gtk import webkit
+
+        webkit.WebView()
+        return ".".join(
+            str(part())
+            for part in (
+                webkit.get_major_version,
+                webkit.get_minor_version,
+                webkit.get_micro_version,
+            )
+        )
+    except Exception as error:
+        raise TunnelBoardError(f"the system WebKitGTK cannot be loaded: {error}") from error
 
 
 def initial_window_size(

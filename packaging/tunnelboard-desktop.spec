@@ -6,6 +6,11 @@ from pathlib import Path
 
 from PyInstaller.utils.hooks import collect_data_files
 
+from tunnelboard.desktop_packaging import (
+    bundled_linux_entries,
+    linux_system_library_names,
+)
+
 
 root = Path(os.environ["TUNNELBOARD_BUILD_ROOT"]).resolve()
 target = os.environ["TUNNELBOARD_BUILD_TARGET"]
@@ -188,6 +193,11 @@ analysis = Analysis(
     excludes=excluded,
     noarchive=False,
 )
+if target.startswith("linux-"):
+    system_libraries = linux_system_library_names(analysis.binaries)
+    analysis.binaries = bundled_linux_entries(analysis.binaries, system_libraries)
+    analysis.datas = bundled_linux_entries(analysis.datas, system_libraries)
+    analysis.scripts = bundled_linux_entries(analysis.scripts, system_libraries)
 pyz = PYZ(analysis.pure)
 executable = EXE(
     pyz,

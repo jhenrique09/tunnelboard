@@ -569,6 +569,78 @@ def remove_linux_bundle_rpaths(bundle: Path, target: DesktopTarget) -> int:
     return changed
 
 
+# The libraries the interface loads from the system. The native packages depend on
+# them, so everything they pull in is already on the machine.
+LINUX_SYSTEM_GUI_LIBRARIES = (
+    "libgtk-3.so.0",
+    "libwebkit2gtk-4.1.so.0",
+    "libayatana-appindicator3.so.1",
+)
+# GTK plug-ins and data PyInstaller collects beside those libraries, with the start-up
+# hooks that point GTK at them.
+LINUX_SYSTEM_GUI_DATA = ("etc/", "gio_modules/", "lib/gdk-pixbuf/", "share/")
+LINUX_SYSTEM_GUI_HOOKS = frozenset(
+    {"pyi_rth_gdkpixbuf", "pyi_rth_gio", "pyi_rth_glib", "pyi_rth_gtk"}
+)
+# Python's own TLS module needs these whether or not a GTK plug-in also does.
+LINUX_PYTHON_LIBRARIES = frozenset({"libcrypto.so.3", "libssl.so.3"})
+_LDD_ENTRY_RE = re.compile(r"^\s*(?P<name>\S+) => (?P<path>/\S+) \(0x[0-9a-f]+\)$")
+_LDCONFIG_ENTRY_RE = re.compile(r"^\s*(?P<name>\S+) \(.*\) => (?P<path>/\S+)$")
+
+
+def linux_system_library_names(
+    entries: Iterable[tuple[str, str, str]],
+    runner: Callable[..., bytes] = run_captured,
+) -> frozenset[str]:
+    """Every library the system's GTK and WebKit load, by the name they load it with.
+
+    `entries` are the collected binaries; the GTK plug-ins among them are not bundled
+    either, so neither is what only they need.
+
+    WebKitGTK cannot be bundled, because it starts helper programs from fixed system
+    paths. A bundled copy of a library it shares, built on an older distribution, then
+    replaces the newer one it was linked against and the interface does not open.
+    """
+    ldconfig = shutil.which("ldconfig", path=f"{os.environ.get('PATH', '')}:/usr/sbin:/sbin")
+    ldd = shutil.which("ldd")
+    if ldconfig is None or ldd is None:
+        raise TunnelBoardError("ldconfig and ldd are required for Linux desktop packaging")
+    root = Path("/")
+    known: dict[str, str] = {}
+    for line in runner([ldconfig, "-p"], cwd=root).decode("utf-8").splitlines():
+        entry = _LDCONFIG_ENTRY_RE.match(line)
+        if entry is not None:
+            known.setdefault(entry["name"], entry["path"])
+
+    def needed_by(path: str) -> set[str]:
+        lines = runner([ldd, path], cwd=root).decode("utf-8").splitlines()
+        return {entry["name"] for line in lines if (entry := _LDD_ENTRY_RE.match(line))}
+
+    names: set[str] = set()
+    for destination, source, _kind in entries:
+        if destination.startswith(LINUX_SYSTEM_GUI_DATA):
+            names |= needed_by(source)
+    names -= LINUX_PYTHON_LIBRARIES
+    for library in LINUX_SYSTEM_GUI_LIBRARIES:
+        if library not in known:
+            raise TunnelBoardError(f"{library} is required for Linux desktop packaging")
+        names |= {library, *needed_by(known[library])}
+    return frozenset(names)
+
+
+def bundled_linux_entries(
+    entries: Iterable[tuple[str, str, str]], system_libraries: frozenset[str]
+) -> list[tuple[str, str, str]]:
+    """Drop collected files that belong to the system's GTK and WebKit."""
+    return [
+        entry
+        for entry in entries
+        if entry[0] not in system_libraries
+        and not entry[0].startswith(LINUX_SYSTEM_GUI_DATA)
+        and entry[0] not in LINUX_SYSTEM_GUI_HOOKS
+    ]
+
+
 def prepare_native_routing_resources(
     *,
     root: Path,

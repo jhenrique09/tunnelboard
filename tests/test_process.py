@@ -17,8 +17,25 @@ from unittest.mock import patch
 from tunnelboard.app_paths import ApplicationPaths, RuntimeEnvironment
 from tunnelboard.hashing import file_sha256
 from tunnelboard.images import record_store
-from tunnelboard.process import NOT_STARTED_EXIT_CODE, TIMEOUT_EXIT_CODE, run
+from tunnelboard.process import NOT_STARTED_EXIT_CODE, TIMEOUT_EXIT_CODE, restore_library_path, run
 from tunnelboard.runtime import RUNTIME_LONG_TIMEOUT, RuntimeAdapter, runtime_command_timeout
+
+
+class LibraryPathTestCase(unittest.TestCase):
+    def test_started_programs_never_see_the_bundled_libraries(self):
+        environment = {"LD_LIBRARY_PATH": "/bundle/_internal", "HOME": "/home/operator"}
+        restore_library_path(environment, frozen=True)
+        self.assertEqual(environment, {"HOME": "/home/operator"})
+
+    def test_the_path_the_user_had_comes_back(self):
+        environment = {"LD_LIBRARY_PATH": "/bundle", "LD_LIBRARY_PATH_ORIG": "/opt/lib"}
+        restore_library_path(environment, frozen=True)
+        self.assertEqual(environment, {"LD_LIBRARY_PATH": "/opt/lib"})
+
+    def test_a_source_checkout_keeps_its_environment(self):
+        environment = {"LD_LIBRARY_PATH": "/opt/lib"}
+        restore_library_path(environment, frozen=False)
+        self.assertEqual(environment, {"LD_LIBRARY_PATH": "/opt/lib"})
 
 
 class RunTestCase(unittest.TestCase):

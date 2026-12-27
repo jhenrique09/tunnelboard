@@ -11,12 +11,35 @@ so no wrapper can wait on a command for ever by omission.
 
 from __future__ import annotations
 
+import os
 import subprocess
-from typing import Sequence
+import sys
+from typing import MutableMapping, Sequence
 
 
 TIMEOUT_EXIT_CODE = 124
 NOT_STARTED_EXIT_CODE = 127
+
+
+def restore_library_path(
+    environment: MutableMapping[str, str] = os.environ,
+    *,
+    frozen: bool | None = None,
+) -> None:
+    """Keep the packaged application's own libraries out of every program it starts.
+
+    The packaged Linux launcher points LD_LIBRARY_PATH at the bundled libraries. The
+    loader read it when this process started, so dropping it now changes nothing
+    here, but a container runtime, pkexec or a WebKit helper that inherited it would
+    load libraries built for another distribution.
+    """
+    if not (bool(getattr(sys, "frozen", False)) if frozen is None else frozen):
+        return
+    original = environment.pop("LD_LIBRARY_PATH_ORIG", None)
+    if original is not None:
+        environment["LD_LIBRARY_PATH"] = original
+    else:
+        environment.pop("LD_LIBRARY_PATH", None)
 
 
 def run(

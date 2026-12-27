@@ -19,13 +19,16 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from tunnelboard.desktop_packaging import (
-    DesktopTarget,
+    LINUX_SYSTEM_GUI_LIBRARIES,
     MACOS_MINIMUM_VERSION,
+    DesktopTarget,
     _verify_archive_artifact,
     add_linux_portable_uninstaller,
+    bundled_linux_entries,
     desktop_build_channel,
     generate_dmg_background,
     generate_icons,
+    linux_system_library_names,
     notarize_artifact,
     package_directory,
     prepare_native_routing_resources,
@@ -586,6 +589,48 @@ Load command 9
                 self.assertIn("uses: ./.github/workflows/desktop-rpm-install.yml", source)
                 self.assertIn(f"artifact_prefix: {prefix}\n", source)
                 self.assertIn(f"name: {prefix}${{{{ matrix.host_target }}}}", source)
+
+    def test_linux_bundles_leave_the_system_interface_libraries_out(self):
+        entries = [
+            ("libgtk-3.so.0", "/lib/libgtk-3.so.0", "BINARY"),
+            ("libstdc++.so.6", "/lib/libstdc++.so.6", "BINARY"),
+            ("librsvg-2.so.2", "/lib/librsvg-2.so.2", "BINARY"),
+            ("libssl.so.3", "/lib/libssl.so.3", "BINARY"),
+            ("libpython3.14.so.1.0", "/opt/libpython3.14.so.1.0", "BINARY"),
+            ("lib/gdk-pixbuf/loaders/svg.so", "/lib/pixbuf/svg.so", "BINARY"),
+            ("gio_modules/libgiognutls.so", "/lib/gio/libgiognutls.so", "BINARY"),
+            ("share/locale/de/gtk30.mo", "/usr/share/locale/de/gtk30.mo", "DATA"),
+            ("pyi_rth_gtk", "/hooks/pyi_rth_gtk.py", "PYSOURCE"),
+            ("pyi_rth_gi", "/hooks/pyi_rth_gi.py", "PYSOURCE"),
+        ]
+        loaded = {
+            "/lib/libwebkit2gtk-4.1.so.0": ("libstdc++.so.6",),
+            "/lib/pixbuf/svg.so": ("librsvg-2.so.2",),
+            "/lib/gio/libgiognutls.so": ("libssl.so.3",),
+        }
+
+        def runner(arguments, *, cwd):
+            if arguments[0].endswith("ldconfig"):
+                return "".join(
+                    f"\t{name} (libc6,AArch64) => /lib/{name}\n"
+                    for name in LINUX_SYSTEM_GUI_LIBRARIES
+                ).encode()
+            return "".join(
+                f"\t{name} => /lib/{name} (0x0000ffff)\n"
+                for name in loaded.get(arguments[1], ())
+            ).encode()
+
+        with patch(
+            "tunnelboard.desktop_packaging.shutil.which",
+            side_effect=lambda name, **_options: f"/sbin/{name}",
+        ):
+            names = linux_system_library_names(entries, runner)
+            with self.assertRaisesRegex(TunnelBoardError, "libgtk-3.so.0 is required"):
+                linux_system_library_names((), lambda *_arguments, **_options: b"")
+        self.assertEqual(
+            [entry[0] for entry in bundled_linux_entries(entries, names)],
+            ["libssl.so.3", "libpython3.14.so.1.0", "pyi_rth_gi"],
+        )
 
     def test_windows_installed_diagnostic_reports_the_native_error(self):
         root = Path(__file__).resolve().parent.parent
