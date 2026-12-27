@@ -5,10 +5,12 @@
 
 The routing service owns the listener, the certificate authority, and the selector
 positions. This module only reports, under a short lease, which connections are
-not healthy and why, and asks the operator to trust the authority for HTTPS in the
-user's own trust store: the login keychain on macOS, and the browsers' databases on
-Linux (`unavailable_page_linux.py`). Without a renewed lease the service returns every selector to
-its connection, so a closed or crashed application leaves the previous behavior.
+not healthy and why, and trusts the authority for HTTPS in the user's own trust
+store: the login keychain on macOS, the browsers' databases on Linux
+(`unavailable_page_linux.py`), and the user's root store on Windows
+(`unavailable_page_windows.py`). Without a renewed lease the service returns every
+selector to its connection, so a closed or crashed application leaves the previous
+behavior.
 """
 
 from __future__ import annotations
@@ -458,7 +460,7 @@ def pem_certificates(text: str | None) -> list[str]:
 
 
 class UnavailablePageTrustDeclined(TunnelBoardError):
-    """The operator cancelled or refused the macOS trust confirmation."""
+    """The operator cancelled or refused the system's trust confirmation."""
 
 
 class UnavailablePageTrust:
@@ -470,9 +472,6 @@ class UnavailablePageTrust:
     browser using the system trust store would decide.
     """
 
-    # Whether the system itself asks the operator to confirm a trust change. Without
-    # that, only the operator's explicit request in Settings may change it.
-    confirmed_by_system = True
     # What the trust covers, for the interface: the whole system or the browsers.
     store = "system"
 
@@ -493,6 +492,8 @@ class UnavailablePageTrust:
         self.sleep = sleep
         self.temporary_root = temporary_root
         self._lock = threading.Lock()
+        # One trust change at a time, so the operator never answers two prompts.
+        self._change_lock = threading.RLock()
         self._cached: tuple[float, bool] | None = None
         # Bumped whenever trust changes, so a verification that started before
         # the change never stores its outdated answer.
@@ -530,7 +531,7 @@ class UnavailablePageTrust:
             return False
 
     def remember_decline(self, settings: Any, declined: bool) -> None:
-        """Stop, or resume, the automatic prompt after a service install or update.
+        """Stop, or resume, trusting the authority whenever the service comes up.
 
         Only an explicit request from Settings clears a remembered decline.
         """
@@ -745,7 +746,27 @@ class UnavailablePageTrust:
         )
         return result.returncode == 0
 
+    def ensure(self, settings: Any, before: Callable[[], None] | None = None) -> str:
+        """Trust the authority of a service that is up, unless the operator said no.
+
+        `before` runs only when trust is about to change, which may show the
+        system's own confirmation. A decline is remembered and never asked again.
+        """
+        with self._change_lock:
+            if self.trusted(settings, refresh=True):
+                return "trusted"
+            if self.declined(settings):
+                return "declined"
+            if before is not None:
+                before()
+            self.install(settings)
+            return "installed"
+
     def install(self, settings: Any) -> dict[str, Any]:
+        with self._change_lock:
+            return self._install(settings)
+
+    def _install(self, settings: Any) -> dict[str, Any]:
         if not self.supported:
             raise TunnelBoardError(
                 "HTTPS for the unavailable page is not supported on this system"
@@ -789,6 +810,10 @@ class UnavailablePageTrust:
         the authority's subject are looked up by name. A failure stops before the
         service deletes anything.
         """
+        with self._change_lock:
+            return self._remove(settings)
+
+    def _remove(self, settings: Any) -> dict[str, Any]:
         if not self.supported:
             return {"supported": False, "installed": False, "trusted": False}
         try:

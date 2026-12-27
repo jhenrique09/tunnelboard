@@ -1,6 +1,7 @@
 # SPDX-FileCopyrightText: 2026 José Henrique
 # SPDX-License-Identifier: GPL-3.0-or-later
 
+import io
 import json
 import subprocess
 import sys
@@ -17,12 +18,13 @@ from tunnelboard.app_paths import ApplicationPaths, RuntimeEnvironment
 from tunnelboard.application import TunnelBoardApplication
 from tunnelboard.application_models import CreateVpnInput, UpdateVpnInput, UploadedFile
 from tunnelboard.containers import ContainerObservation
+from tunnelboard.core import load_settings
 from tunnelboard.errors import TunnelBoardError
 from tunnelboard.operations import OperationExecutor, OperationStore
 from tunnelboard.prerequisites import CheckResult, PrerequisiteReport
 from tunnelboard.preferences import ApplicationPreferences, PreferenceService
 from tunnelboard.runtime import RuntimeFailure, RuntimeUnavailableError
-from tunnelboard.unavailable_page import UnavailablePageTrustDeclined
+from tunnelboard.unavailable_page import UnavailablePageTrust, UnavailablePageTrustDeclined
 
 
 def empty_configuration():
@@ -754,10 +756,11 @@ class TunnelBoardApplicationTestCase(unittest.TestCase):
                 self.refuse = refuse
                 self.ready = ready
                 self.declined_before = declined
+                self._change_lock = threading.RLock()
                 self.fail = fail
                 self.installs = 0
                 self.probes = 0
-                self.confirmed_by_system = True
+                self.store = "browsers"
 
             def wait_until_available(self, _settings):
                 return self.ready
@@ -768,6 +771,9 @@ class TunnelBoardApplicationTestCase(unittest.TestCase):
             def trusted(self, _settings, *, refresh=False):
                 self.probes += 1
                 return self.state
+
+            def ensure(self, settings, before=None):
+                return UnavailablePageTrust.ensure(self, settings, before)
 
             def install(self, _settings):
                 self.installs += 1
@@ -814,7 +820,7 @@ class TunnelBoardApplicationTestCase(unittest.TestCase):
         self.assertEqual(
             application._trust_unavailable_page_after_service_install(settings, update),
             "declined",
-            "a cancelled macOS prompt must not fail the service setup",
+            "a cancelled system prompt must not fail the service setup",
         )
 
         trust = Trust(refuse=True)
@@ -841,16 +847,6 @@ class TunnelBoardApplicationTestCase(unittest.TestCase):
             "failed",
         )
 
-        trust = Trust()
-        trust.confirmed_by_system = False
-        application.unavailable_trust = trust
-        self.assertEqual(
-            application._trust_unavailable_page_after_service_install(settings, update),
-            "declined",
-            "without a system prompt only Settings may install trust",
-        )
-        self.assertEqual(trust.installs, 0)
-
         application.unavailable_trust = SimpleNamespace(supported=False)
         self.assertEqual(
             application._trust_unavailable_page_after_service_install(settings, update),
@@ -866,6 +862,68 @@ class TunnelBoardApplicationTestCase(unittest.TestCase):
             "disabled",
         )
         self.assertEqual(application.unavailable_trust.installs, 0)
+
+    def test_a_routing_service_that_comes_up_gets_its_certificate_trusted(self):
+        autostart = SimpleNamespace(
+            enabled=lambda: False, reconcile=lambda: False, enable=lambda: None, disable=lambda: None
+        )
+        notices = []
+        application = TunnelBoardApplication(
+            self.config,
+            operation_executor=self.executor,
+            preference_service=PreferenceService(self.root / "data/preferences.json", autostart),
+            host_tun_provider_factory=lambda _settings: None,
+            notification_sink=lambda *arguments: notices.append(arguments),
+        )
+        publisher = SimpleNamespace(last_error="service down", resets=0)
+        publisher.publish = lambda _settings, _document: True
+        publisher.reset = lambda: setattr(publisher, "resets", publisher.resets + 1)
+        application.unavailable_page = publisher
+        outcomes = ["installed", "trusted", UnavailablePageTrustDeclined("no"), OSError("x")]
+        asked = []
+
+        def ensure(_settings):
+            outcome = outcomes[len(asked)]
+            asked.append(outcome)
+            if isinstance(outcome, Exception):
+                raise outcome
+            return outcome
+
+        application.unavailable_trust = SimpleNamespace(
+            supported=True, store="browsers", ensure=ensure, trusted_cached=lambda _s: False
+        )
+        settings = load_settings(self.config)
+
+        def poll(error):
+            publisher.last_error = error
+            application._publish_unavailable_page(settings, None, {}, {})
+            for thread in threading.enumerate():
+                if thread.name == "tunnelboard-unavailable-trust-setup":
+                    thread.join(timeout=5)
+
+        with patch("sys.stderr", io.StringIO()):
+            poll("service down")
+            self.assertEqual(asked, [], "a service that is down has no certificate")
+            poll(None)
+            poll(None)
+            self.assertEqual(asked, ["installed"], "asked once while the service stays up")
+            self.assertEqual(publisher.resets, 1, "the next lease must announce HTTPS")
+            self.assertEqual(len(notices), 1, "open browsers must be reopened")
+            poll("service down")
+            poll(None)
+            self.assertEqual(asked, ["installed", "trusted"])
+            for _outcome in range(2):
+                poll("service down")
+                poll(None)
+            self.assertEqual(len(asked), 4)
+            self.assertEqual(len(notices), 1)
+
+            application.update_application_preferences(
+                show_in_tray=True, start_at_login=False, locale="system", unavailable_page=False
+            )
+            poll("service down")
+            poll(None)
+            self.assertEqual(len(asked), 4, "a page turned off needs no certificate")
 
     def test_tests_never_reach_the_installed_routing_service(self):
         application = TunnelBoardApplication(

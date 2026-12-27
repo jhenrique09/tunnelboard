@@ -196,23 +196,24 @@ connection is back. It is on by default and can be turned off in **Settings**.
   a matching body.
 - HTTPS uses a per-installation ECDSA certificate authority whose private key is
   readable only by the routing service. Leaf certificates last 24 hours and are
-  issued only for names and addresses routed through a parked connection. On macOS,
-  installing or updating the routing service trusts that authority right after the
-  administrator approval, while the page is turned on, for SSL in the current
-  user's login keychain only. macOS confirms that trust change with its own
-  password prompt, which no administrator approval can skip. If the operator
-  cancels it, the service setup still succeeds and **Settings → Install
-  certificate** offers it again. **Remove certificate**, and preparing an
-  uninstall, remove it. Without that trust, HTTPS websites keep showing a
-  connection error.
-- On Linux no system prompt confirms such a change, so only **Settings → Install
-  certificate** makes it. The authority is added, for websites only, to the current
+  issued only for names and addresses routed through a parked connection.
+- The application trusts that authority, for websites only and for the current user
+  only, right after it installs or updates the routing service and whenever it finds
+  the service up without that trust, while the page is turned on. A refusal, or
+  **Settings → Remove certificate**, is remembered and never asked again; **Install
+  certificate** offers it again. Preparing an uninstall removes the trust. Without
+  it, HTTPS websites keep showing a connection error.
+- On macOS the authority goes into the login keychain, and on Windows into the
+  current user's root store. Each system shows its own confirmation, which no
+  administrator approval can skip. Uninstalling the Windows package without
+  preparing the uninstall first leaves the authority in that store, but its private
+  key is deleted with the service.
+- On Linux there is no such confirmation. The authority is added to the current
   user's shared NSS database, which Chrome, Chromium, Edge, and Brave read, and to
   each existing Firefox profile. Reopen a browser that was already open. A Firefox
   profile with a primary password refuses the change and keeps showing a certificate
   warning. Command-line tools do not trust the certificate. This needs `certutil`,
   which the native packages install. Removing the package removes the trust.
-- Windows shows the page on HTTP only.
 - Websites whose names resolve only through a connection's internal DNS cannot reach
   the page while that connection is down, because the name never resolves; the
   browser shows its usual name-resolution error.

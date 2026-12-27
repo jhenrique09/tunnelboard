@@ -105,6 +105,7 @@ from .unavailable_page import (
     lease_document,
 )
 from .unavailable_page_linux import LinuxUnavailablePageTrust
+from .unavailable_page_windows import WindowsUnavailablePageTrust
 from .runtime import (
     ContainerRuntimeUnavailableError,
     RuntimeUnavailableError,
@@ -468,14 +469,15 @@ class TunnelBoardApplication:
         self.unavailable_parking = ParkingTracker()
         self._unavailable_page_failure: str | None = None
         self.unavailable_trust = unavailable_page_trust or (
-            (
-                LinuxUnavailablePageTrust
-                if platform.system() == "Linux"
-                else UnavailablePageTrust
-            )(unavailable_page_client_factory)
+            {
+                "Linux": LinuxUnavailablePageTrust,
+                "Windows": WindowsUnavailablePageTrust,
+            }.get(platform.system(), UnavailablePageTrust)(unavailable_page_client_factory)
             if unavailable_page_client_factory is not None
             else None
         )
+        # Set again whenever the service goes away, so its next start is noticed.
+        self._unavailable_trust_due = True
         executable = Path(sys.executable) if bool(getattr(sys, "frozen", False)) else None
         self.preferences = preference_service or PreferenceService(
             paths.preferences,
@@ -732,10 +734,50 @@ class TunnelBoardApplication:
             )
             self.unavailable_page.publish(settings, document)
             failure = getattr(self.unavailable_page, "last_error", None)
+            if failure is None and enabled and self._unavailable_trust_due:
+                self._unavailable_trust_due = False
+                # Off the monitor: the system may wait for the operator's answer.
+                threading.Thread(
+                    target=self._trust_unavailable_page_after_service_start,
+                    args=(settings,),
+                    name="tunnelboard-unavailable-trust-setup",
+                    daemon=True,
+                ).start()
         except Exception as error:
             # The page is a courtesy: it must never disturb connection monitoring.
             failure = f"{type(error).__name__}: {error}"
+        if failure is not None:
+            self._unavailable_trust_due = True
         self._report_unavailable_page_failure(failure)
+
+    def _trust_unavailable_page_after_service_start(self, settings) -> None:
+        """Trust the page certificate whenever the routing service comes up."""
+        trust = self.unavailable_trust
+        if trust is None or not trust.supported:
+            return
+        try:
+            outcome = trust.ensure(settings)
+        except UnavailablePageTrustDeclined:
+            return
+        except Exception as error:
+            print(f"Unavailable-page certificate was not trusted: {error}", file=sys.stderr)
+            return
+        if outcome != "installed":
+            return
+        if self.unavailable_page is not None:
+            self.unavailable_page.reset()
+        if trust.store != "browsers" or self.notification_sink is None:
+            return
+        # A browser reads its database only when it starts.
+        try:
+            locale = effective_locale(self.preferences.read().locale)
+            self.notification_sink(
+                localize(message("notification.unavailable_page.title"), locale),
+                localize(message("notification.unavailable_page.reopen_browsers"), locale),
+                None,
+            )
+        except Exception:
+            pass
 
     def _report_unavailable_page_failure(self, failure: str | None) -> None:
         """Log a lease failure once per distinct cause, and its recovery once."""
@@ -2516,8 +2558,8 @@ class TunnelBoardApplication:
         """Trust the page certificate right after the operator installs the service.
 
         The operator has just approved a native administrator prompt for the
-        service, so the macOS trust confirmation follows in the same action
-        instead of waiting for a separate visit to Settings. A declined or failed
+        service, so the system's trust confirmation follows in the same action
+        instead of when monitoring next sees the service. A declined or failed
         trust never fails the service setup: Settings still offers the install.
         """
         trust = self.unavailable_trust
@@ -2530,14 +2572,12 @@ class TunnelBoardApplication:
             # read as "not trusted" and skip or misreport the prompt.
             if not trust.wait_until_available(settings):
                 return "unavailable"
-            if trust.trusted(settings, refresh=True):
-                return "trusted"
-            if trust.declined(settings) or not trust.confirmed_by_system:
-                # The operator said no before, or nothing would ask them now: only
-                # Settings installs it.
-                return "declined"
-            update("trusting_certificate", "operation.unavailable_page.trusting")
-            trust.install(settings)
+            return trust.ensure(
+                settings,
+                lambda: update(
+                    "trusting_certificate", "operation.unavailable_page.trusting"
+                ),
+            )
         except UnavailablePageTrustDeclined:
             return "declined"
         except (TunnelBoardError, OSError, subprocess.SubprocessError, ValueError):
@@ -2545,7 +2585,6 @@ class TunnelBoardApplication:
         finally:
             if self.unavailable_page is not None:
                 self.unavailable_page.reset()
-        return "installed"
 
     def stop_routing_service(self):
         def work(update):

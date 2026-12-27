@@ -69,3 +69,5 @@ jobs:
           cache-dependency-path: routing-service/go.sum
       - run: go test ./...
         working-directory: routing-service
+      - name: Test the Windows certificate store
+        run: python -m unittest tests.test_unavailable_page_windows

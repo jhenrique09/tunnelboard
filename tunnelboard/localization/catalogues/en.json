@@ -321,6 +321,8 @@
   "notification.route_sync.withdrawn": "{name}: the VPN stopped offering {count} network(s) it had provided. Traffic to it will fail until you update.",
   "notification.route_sync.first_sync": "{name} offers {count} network(s). Add them to TunnelBoard?",
   "notification.route_sync.automatic": "{name}: {added} network(s) added and {removed} removed from VPN routes. Apply routes to use them.",
+  "notification.unavailable_page.title": "TunnelBoard — help page ready for HTTPS",
+  "notification.unavailable_page.reopen_browsers": "Reopen your browsers to see the TunnelBoard page when an HTTPS website's VPN is disconnected.",
   "notification.open_route_review": "Review route updates",
   "error.route_sync_stale": "The VPN networks or your routes changed while you were reviewing. Review the updated list.",
   "error.route_sync_rejected": "This change would affect a route added by you or a network the VPN does not offer, so it was not saved.",

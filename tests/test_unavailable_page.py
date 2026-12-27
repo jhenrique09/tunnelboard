@@ -449,6 +449,18 @@ class TrustTestCase(unittest.TestCase):
         trust.remember_decline(self.settings, False)
         self.assertFalse(trust.declined(self.settings))
 
+    def test_ensuring_trust_asks_once_and_respects_a_decline(self):
+        runner = RecordingRunner({"verify-cert": 1, "add-trusted-cert": 1})
+        trust = self.trust(runner)
+        asked = []
+        with self.assertRaises(UnavailablePageTrustDeclined):
+            trust.ensure(self.settings, lambda: asked.append(True))
+        self.assertEqual(trust.ensure(self.settings, lambda: asked.append(True)), "declined")
+        self.assertEqual(asked, [True])
+
+        runner.returncodes = {}
+        self.assertEqual(trust.ensure(self.settings), "trusted")
+
     def test_waits_for_a_freshly_installed_service_to_answer(self):
         trust = self.trust(RecordingRunner())
         failures = [TunnelBoardError("not listening yet")] * 3

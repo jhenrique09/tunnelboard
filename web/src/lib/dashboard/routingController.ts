@@ -142,6 +142,12 @@ export class RoutingController {
       uac: 'page_service_authorization_windows',
       unsupported: 'page_service_authorization_generic'
     };
+    const certificateMessages: Record<string, MessageId> = {
+      macos_administrator: 'page_service_certificate_macos',
+      polkit: 'page_service_certificate_linux',
+      uac: 'page_service_certificate_windows'
+    };
+    const certificateMessage = certificateMessages[authorization];
     const titles: Record<string, MessageId> = {
       install: 'page_service_install_title',
       update: 'page_service_update_title',
@@ -162,7 +168,7 @@ export class RoutingController {
         : [
             t('page_service_install_description'),
             t(authorizationMessages[authorization] ?? authorizationMessages.unsupported),
-            ...(authorization === 'macos_administrator' ? [t('page_service_certificate_macos')] : [])
+            ...(certificateMessage ? [t(certificateMessage)] : [])
           ].join(' '),
       confirmLabel: t(actions[action]),
       action: () => void this.performRoutingServiceSetup()

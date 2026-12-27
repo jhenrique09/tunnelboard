@@ -321,6 +321,8 @@
   "notification.route_sync.withdrawn": "{name}: a VPN deixou de oferecer {count} rede(s) que fornecia. O tráfego para ela(s) falhará até você atualizar.",
   "notification.route_sync.first_sync": "{name} oferece {count} rede(s). Adicioná-las ao TunnelBoard?",
   "notification.route_sync.automatic": "{name}: {added} rede(s) adicionada(s) e {removed} removida(s) das rotas da VPN. Aplique as rotas para usá-las.",
+  "notification.unavailable_page.title": "TunnelBoard — página de ajuda pronta para HTTPS",
+  "notification.unavailable_page.reopen_browsers": "Reabra os navegadores para ver a página do TunnelBoard quando a VPN de um site HTTPS estiver desconectada.",
   "notification.open_route_review": "Revisar atualizações de rotas",
   "error.route_sync_stale": "As redes da VPN ou suas rotas mudaram durante a revisão. Revise a lista atualizada.",
   "error.route_sync_rejected": "Esta alteração afetaria uma rota adicionada por você ou uma rede que a VPN não oferece, por isso não foi salva.",

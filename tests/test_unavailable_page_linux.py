@@ -93,6 +93,20 @@ class LinuxTrustTestCase(unittest.TestCase):
         for database in (self.shared, profile):
             self.assertEqual([trust for _der, trust in self.certutil.databases[database]], ["C,,"])
 
+    def test_ensuring_trust_also_reaches_a_later_firefox_profile(self):
+        self.assertEqual(self.trust.ensure(self.settings), "installed")
+        profile = self.profile()
+        self.assertEqual(self.trust.ensure(self.settings), "trusted")
+        self.assertEqual([trust for _der, trust in self.certutil.databases[profile]], ["C,,"])
+        added = [call for call in self.certutil.calls if call[1] == "-A"]
+        self.assertEqual(self.trust.ensure(self.settings), "trusted")
+        self.assertEqual([call for call in self.certutil.calls if call[1] == "-A"], added)
+
+        self.trust.remove(self.settings)
+        self.trust.remember_decline(self.settings, True)
+        self.assertEqual(self.trust.ensure(self.settings), "declined")
+        self.assertEqual(self.certutil.databases[profile], [])
+
     def test_installing_again_leaves_one_entry(self):
         self.trust.install(self.settings)
         self.trust.install(self.settings)

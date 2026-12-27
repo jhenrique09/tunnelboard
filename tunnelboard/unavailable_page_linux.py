@@ -50,8 +50,6 @@ MAX_ENTRIES = 16
 class LinuxUnavailablePageTrust(UnavailablePageTrust):
     """Trust the service's authority for websites in the user's NSS databases."""
 
-    # Nothing but the operator's own click stands before the change here.
-    confirmed_by_system = False
     store = "browsers"
 
     def __init__(
@@ -154,6 +152,34 @@ class LinuxUnavailablePageTrust(UnavailablePageTrust):
             self._clear(database)
             raise TunnelBoardError(f"the certificate could not be added to {database}")
 
+    def ensure(self, settings: Any, before=None) -> str:
+        with self._change_lock:
+            outcome = super().ensure(settings, before)
+            if outcome == "trusted":
+                self._trust_new_browsers(settings)
+            return outcome
+
+    def _trust_new_browsers(self, settings: Any) -> None:
+        """Reach a Firefox profile created after the authority was trusted."""
+        certificate = self._certificate(settings, "read").get("certificate")
+        if not certificate:
+            return
+        der = validate_authority_certificate(certificate)
+        missing = [item for item in self._other_databases() if der not in self._entries(item)]
+        if missing:
+            directory, paths = self._files({"authority": certificate})
+            with directory:
+                self._trust_each(missing, paths["authority"])
+
+    def _trust_each(self, databases: list[Path], authority: str) -> None:
+        for database in databases:
+            try:
+                self._trust(database, authority)
+            except (TunnelBoardError, OSError, subprocess.SubprocessError):
+                # A Firefox profile with a primary password refuses the change. That
+                # browser keeps warning; the others still show the page.
+                continue
+
     def _add(self, authority: str) -> bool:
         shared = self._shared_database()
         if not (shared / DATABASE_FILE).is_file():
@@ -161,13 +187,7 @@ class LinuxUnavailablePageTrust(UnavailablePageTrust):
             if self._run_certutil("-N", shared, "--empty-password").returncode != 0:
                 raise TunnelBoardError(f"the certificate store {shared} could not be created")
         self._trust(shared, authority)
-        for database in self._other_databases():
-            try:
-                self._trust(database, authority)
-            except (TunnelBoardError, OSError, subprocess.SubprocessError):
-                # A Firefox profile with a primary password refuses the change. That
-                # browser keeps warning; the others still show the page.
-                continue
+        self._trust_each(self._other_databases(), authority)
         return True
 
     def _verify(self, settings: Any) -> bool:
