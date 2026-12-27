@@ -27,6 +27,7 @@ from .containers import ContainerService, run_command
 from .core import ROOT, load_settings
 from .errors import TunnelBoardError
 from .host_tun import host_tun_provider
+from .linux_appearance import linux_appearance
 from .localization import effective_locale, localize, message
 from .runtime import RuntimeUnavailableError
 
@@ -596,6 +597,9 @@ def _linux_panel_is_dark(environment: Mapping[str, str]) -> bool:
         return True
     if "kde" in desktops:
         return _plasma_panel_is_dark(environment)
+    preference = linux_appearance.prefers_dark()
+    if preference is not None:
+        return preference
     theme = " ".join((environment.get("GTK_THEME", ""), *desktops))
     return "dark" in theme.lower()
 
@@ -1325,6 +1329,10 @@ class TrayPresentationController:
             if macos_application is not None
             else {}
         )
+        if platform.system() == "Linux":
+            linux_appearance.watch(
+                lambda: self.lifecycle_adapter.schedule(self._refresh_icon)
+            )
         image = tray_icon(self.paths, status=self._connection_status)
         self.exit_animation = TrayExitAnimation(
             image,

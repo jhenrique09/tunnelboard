@@ -1182,6 +1182,8 @@ class TrayIntegrationTestCase(unittest.TestCase):
                     paths, system="Linux", environment=environment
                 ).tobytes()
 
+        portal = self.enterContext(patch("tunnelboard.tray.linux_appearance"))
+        portal.prefers_dark.return_value = None
         light_windows = "[Colors:Window]\nBackgroundNormal=239,240,241\n"
         dark_windows = "[Colors:Window]\nBackgroundNormal=32,35,38\n"
         twilight = {
@@ -1203,6 +1205,12 @@ class TrayIntegrationTestCase(unittest.TestCase):
             with self.subTest(desktop=desktop, files=files):
                 self.assertEqual(rendered(desktop, files), expected)
         self.assertEqual(rendered("XFCE", GTK_THEME="Adwaita:dark"), white)
+        portal.prefers_dark.return_value = True
+        self.assertEqual(rendered("DDE"), white)
+        self.assertEqual(rendered("GNOME-Classic:GNOME"), dark, "its panel is always light")
+        portal.prefers_dark.return_value = False
+        self.assertEqual(rendered("DDE"), dark)
+        self.assertEqual(rendered("GNOME"), white, "its panel is always dark")
 
     def test_tray_status_distinguishes_standby_healthy_and_attention(self):
         self.assertEqual(tray_status({}), "standby")
