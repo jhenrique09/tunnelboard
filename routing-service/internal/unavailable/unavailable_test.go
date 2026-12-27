@@ -340,7 +340,7 @@ func TestHTTPSIsIssuedOnlyForRoutedNames(t *testing.T) {
 			connection.Close()
 			return nil, errors.New("refused")
 		}
-		config := &tls.Config{RootCAs: pool, ServerName: serverName, NextProtos: []string{"h2", "http/1.1"}}
+		config := &tls.Config{RootCAs: pool, ServerName: serverName, NextProtos: []string{"h2", "http/1.1"}, Time: manager.now}
 		if verifyIP {
 			config.ServerName = ""
 			config.InsecureSkipVerify = true
@@ -349,7 +349,7 @@ func TestHTTPSIsIssuedOnlyForRoutedNames(t *testing.T) {
 				if err != nil {
 					return err
 				}
-				_, err = leaf.Verify(x509.VerifyOptions{Roots: pool, DNSName: host})
+				_, err = leaf.Verify(x509.VerifyOptions{Roots: pool, DNSName: host, CurrentTime: manager.now()})
 				return err
 			}
 		}
@@ -532,7 +532,7 @@ func TestTheProbeIsIssuedOnlyThroughTheServiceChannel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := leaf.Verify(x509.VerifyOptions{Roots: pool, DNSName: ProbeName}); err != nil {
+	if _, err := leaf.Verify(x509.VerifyOptions{Roots: pool, DNSName: ProbeName, CurrentTime: manager.now()}); err != nil {
 		t.Fatalf("the probe does not verify: %v", err)
 	}
 	if (serviceconfig.Destinations{}).ContainsDomain(ProbeName) {
@@ -729,7 +729,7 @@ func TestHTTPSToANameRoutedByNetworkIsAnswered(t *testing.T) {
 		if code != socksSucceeded {
 			return errors.New("refused")
 		}
-		client := tls.Client(connection, &tls.Config{RootCAs: pool, ServerName: serverName})
+		client := tls.Client(connection, &tls.Config{RootCAs: pool, ServerName: serverName, Time: manager.now})
 		return client.Handshake()
 	}
 	// A name the connection routes only through its network: the CONNECT names
