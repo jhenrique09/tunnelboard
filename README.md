@@ -230,7 +230,7 @@ or the local database.
   `desktop`, and `credentials` extras;
 - Docker Compose v2, Docker-compatible OrbStack, or a validated Podman setup. On an
   SELinux host the generated Compose project labels its mounts and runs a driver that
-  uses `/dev/net/tun` as `container_device_t`, which needs no change to the policy;
+  uses `/dev/net/tun` as `container_engine_t`, which needs no change to the policy;
 - Node.js 26 LTS and npm for frontend development (22.17 or a later 22.x release,
   and 24, also satisfy SvelteKit 3 and Vitest 5);
 - the pinned sing-box `1.14.10` release embedded in packaged desktop artifacts;

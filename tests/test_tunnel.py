@@ -821,7 +821,7 @@ class ComposeRenderingTest(unittest.TestCase):
         self.assertIn("- ./resolv.conf:/etc/resolv.conf:rw,z\n", rendered)
         self.assertIn(
             "    security_opt:\n      - no-new-privileges:true\n"
-            "      - label=type:container_device_t\n",
+            "      - label=type:container_engine_t\n",
             rendered,
         )
         # Confinement is never switched off, and a driver without a host device

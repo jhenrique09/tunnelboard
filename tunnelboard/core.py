@@ -81,7 +81,7 @@ DEFAULT_FORTINET_RECONNECT_INTERVAL = 5
 MAX_FORTINET_RECONNECT_INTERVAL = 60
 DRIVER_CONFIG_NAME = "driver.json"
 CONTAINER_RESOLV_CONF_NAME = "resolv.conf"
-SELINUX_DEVICE_CONTAINER_TYPE = "container_device_t"
+SELINUX_TUNNEL_CONTAINER_TYPE = "container_engine_t"
 DEFAULT_CONTAINER_RESOLV_CONF = (
     "# Managed by TunnelBoard for this driver container.\n"
     "nameserver 127.0.0.11\n"
@@ -2079,10 +2079,12 @@ def render_driver_compose(
     # SELinux denies a container every host file that is not labelled for it. The
     # bundle is for this container alone; diagnostics also mount the resolver file.
     private_label, shared_label = (",Z", ",z") if selinux else ("", "")
-    # It also denies the default container type every host device. This type may use
-    # the devices the container was given and is otherwise as confined.
+    # It also denies the default container type the host TUN device. This confined type
+    # may use that device and configure the interface; container_device_t may only open
+    # it, so OpenVPN fails on the first address, MTU, or route it sets. What else the
+    # type allows, such as mounting, needs capabilities the container does not have.
     device_label_block = (
-        f"      - label=type:{SELINUX_DEVICE_CONTAINER_TYPE}"
+        f"      - label=type:{SELINUX_TUNNEL_CONTAINER_TYPE}"
         if selinux and descriptor.devices
         else ""
     )
