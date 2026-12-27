@@ -1397,6 +1397,10 @@ def main(arguments: list[str] | None = None) -> int:
                     config_path=options.config,
                 )
                 print(json.dumps(result.to_dict(), sort_keys=True))
+                if platform.system() == "Linux":
+                    from .unavailable_page_linux import forget_page_authorities
+
+                    forget_page_authorities()
                 for failure in result.failures:
                     print(_desktop_text("cli.error", detail=failure), file=sys.stderr)
                 # Every removal was attempted; a non-zero status still tells the

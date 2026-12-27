@@ -757,6 +757,7 @@ class TunnelBoardApplicationTestCase(unittest.TestCase):
                 self.fail = fail
                 self.installs = 0
                 self.probes = 0
+                self.confirmed_by_system = True
 
             def wait_until_available(self, _settings):
                 return self.ready
@@ -839,6 +840,16 @@ class TunnelBoardApplicationTestCase(unittest.TestCase):
             application._trust_unavailable_page_after_service_install(settings, update),
             "failed",
         )
+
+        trust = Trust()
+        trust.confirmed_by_system = False
+        application.unavailable_trust = trust
+        self.assertEqual(
+            application._trust_unavailable_page_after_service_install(settings, update),
+            "declined",
+            "without a system prompt only Settings may install trust",
+        )
+        self.assertEqual(trust.installs, 0)
 
         application.unavailable_trust = SimpleNamespace(supported=False)
         self.assertEqual(

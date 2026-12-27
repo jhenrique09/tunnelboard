@@ -55,6 +55,15 @@ describe('unavailable page certificate settings', () => {
     ).message).toBe('settings_unavailable_page_https_service_outdated');
   });
 
+  it('names the browsers where only they trust the certificate', () => {
+    expect(unavailablePageCertificateView(
+      info({ supported: true, available: true, store: 'browsers', installed: false, trusted: false }), 'ready', false
+    )).toEqual({ message: 'settings_unavailable_page_https_missing_browsers', actions: ['install'] });
+    expect(unavailablePageCertificateView(
+      info({ supported: true, available: true, store: 'browsers', installed: true, trusted: true }), 'ready', false
+    )).toEqual({ message: 'settings_unavailable_page_https_trusted_browsers', actions: ['remove'] });
+  });
+
   it('offers removal of an installed certificate that is not trusted', () => {
     expect(unavailablePageCertificateView(
       info({ supported: true, available: true, installed: true, trusted: false }), 'ready', false

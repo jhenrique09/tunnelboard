@@ -204,7 +204,15 @@ connection is back. It is on by default and can be turned off in **Settings**.
   cancels it, the service setup still succeeds and **Settings → Install
   certificate** offers it again. **Remove certificate**, and preparing an
   uninstall, remove it. Without that trust, HTTPS websites keep showing a
-  connection error. Other platforms show the page on HTTP only.
+  connection error.
+- On Linux no system prompt confirms such a change, so only **Settings → Install
+  certificate** makes it. The authority is added, for websites only, to the current
+  user's shared NSS database, which Chrome, Chromium, Edge, and Brave read, and to
+  each existing Firefox profile. Reopen a browser that was already open. A Firefox
+  profile with a primary password refuses the change and keeps showing a certificate
+  warning. Command-line tools do not trust the certificate. This needs `certutil`,
+  which the native packages install. Removing the package removes the trust.
+- Windows shows the page on HTTP only.
 - Websites whose names resolve only through a connection's internal DNS cannot reach
   the page while that connection is down, because the name never resolves; the
   browser shows its usual name-resolution error.

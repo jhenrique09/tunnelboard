@@ -27,7 +27,8 @@ All commands must be run from the repository root unless stated otherwise.
 - Go 1.27 when building a desktop artifact or the native routing service;
 - Windows desktop: the Microsoft Edge WebView2 Evergreen Runtime;
 - Linux desktop: GTK 3, WebKitGTK 4.1, an Ayatana AppIndicator implementation, a
-  graphical polkit agent, systemd, and systemd-resolved.
+  graphical polkit agent, systemd, and systemd-resolved; `certutil` from the NSS tools
+  for the HTTPS help page.
 
 Every desktop artifact contains exactly one TunnelBoard Routing Service v1 executable
 and one official precompiled sing-box 1.14.10 executable for its native target. The

@@ -6,7 +6,8 @@
 The routing service owns the listener, the certificate authority, and the selector
 positions. This module only reports, under a short lease, which connections are
 not healthy and why, and asks the operator to trust the authority for HTTPS in the
-user's own keychain. Without a renewed lease the service returns every selector to
+user's own trust store: the login keychain on macOS, and the browsers' databases on
+Linux (`unavailable_page_linux.py`). Without a renewed lease the service returns every selector to
 its connection, so a closed or crashed application leaves the previous behavior.
 """
 
@@ -449,6 +450,13 @@ def _run(arguments: Sequence[str], **options: Any) -> subprocess.CompletedProces
     )
 
 
+def pem_certificates(text: str | None) -> list[str]:
+    """Every PEM certificate in a tool's output."""
+    return [
+        match.group(0) + "\n" for match in _PEM_CERTIFICATE_RE.finditer(text or "")
+    ]
+
+
 class UnavailablePageTrustDeclined(TunnelBoardError):
     """The operator cancelled or refused the macOS trust confirmation."""
 
@@ -461,6 +469,12 @@ class UnavailablePageTrust:
     probe certificate issued for a reserved name, so it reflects exactly what a
     browser using the system trust store would decide.
     """
+
+    # Whether the system itself asks the operator to confirm a trust change. Without
+    # that, only the operator's explicit request in Settings may change it.
+    confirmed_by_system = True
+    # What the trust covers, for the interface: the whole system or the browsers.
+    store = "system"
 
     def __init__(
         self,
@@ -709,33 +723,41 @@ class UnavailablePageTrust:
         return {
             "supported": True,
             "available": True,
+            "store": self.store,
             "installed": installed,
             "trusted": installed and self.trusted(settings),
         }
 
+    def _add(self, authority: str) -> bool:
+        """Trust the certificate in this file; false when the operator refused."""
+        result = self.runner(
+            [
+                SECURITY,
+                "add-trusted-cert",
+                "-r",
+                "trustRoot",
+                "-p",
+                "ssl",
+                "-k",
+                self._login_keychain(),
+                authority,
+            ]
+        )
+        return result.returncode == 0
+
     def install(self, settings: Any) -> dict[str, Any]:
         if not self.supported:
-            raise TunnelBoardError("HTTPS for the unavailable page is available only on macOS")
+            raise TunnelBoardError(
+                "HTTPS for the unavailable page is not supported on this system"
+            )
         certificate = self._certificate(settings, "create").get("certificate")
         if not certificate:
             raise TunnelBoardError("the routing service did not create the certificate")
         directory, paths = self._files({"authority": certificate})
         with directory:
-            result = self.runner(
-                [
-                    SECURITY,
-                    "add-trusted-cert",
-                    "-r",
-                    "trustRoot",
-                    "-p",
-                    "ssl",
-                    "-k",
-                    self._login_keychain(),
-                    paths["authority"],
-                ]
-            )
+            accepted = self._add(paths["authority"])
         self._forget()
-        if result.returncode != 0:
+        if not accepted:
             # Remembered so a later service update does not ask again; asking
             # from Settings always prompts.
             self.remember_decline(settings, True)
@@ -754,7 +776,7 @@ class UnavailablePageTrust:
             except (TunnelBoardError, OSError, subprocess.SubprocessError, ValueError):
                 pass
         if not self.trusted(settings, refresh=True):
-            raise TunnelBoardError("macOS did not confirm trust in the certificate")
+            raise TunnelBoardError("the system did not confirm trust in the certificate")
         return self.status(settings)
 
     def remove(self, settings: Any) -> dict[str, Any]:
@@ -807,8 +829,7 @@ class UnavailablePageTrust:
         if result.returncode != 0:
             return []
         found = []
-        for match in _PEM_CERTIFICATE_RE.finditer(result.stdout or ""):
-            candidate = match.group(0) + "\n"
+        for candidate in pem_certificates(result.stdout):
             try:
                 validate_authority_certificate(candidate)
             except TunnelBoardError:

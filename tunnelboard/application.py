@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import functools
 import json
+import platform
 import re
 import subprocess
 import sys
@@ -103,6 +104,7 @@ from .unavailable_page import (
     UnavailablePageTrustDeclined,
     lease_document,
 )
+from .unavailable_page_linux import LinuxUnavailablePageTrust
 from .runtime import (
     ContainerRuntimeUnavailableError,
     RuntimeUnavailableError,
@@ -466,7 +468,11 @@ class TunnelBoardApplication:
         self.unavailable_parking = ParkingTracker()
         self._unavailable_page_failure: str | None = None
         self.unavailable_trust = unavailable_page_trust or (
-            UnavailablePageTrust(unavailable_page_client_factory)
+            (
+                LinuxUnavailablePageTrust
+                if platform.system() == "Linux"
+                else UnavailablePageTrust
+            )(unavailable_page_client_factory)
             if unavailable_page_client_factory is not None
             else None
         )
@@ -2526,8 +2532,9 @@ class TunnelBoardApplication:
                 return "unavailable"
             if trust.trusted(settings, refresh=True):
                 return "trusted"
-            if trust.declined(settings):
-                # The operator said no before: only Settings asks again.
+            if trust.declined(settings) or not trust.confirmed_by_system:
+                # The operator said no before, or nothing would ask them now: only
+                # Settings installs it.
                 return "declined"
             update("trusting_certificate", "operation.unavailable_page.trusting")
             trust.install(settings)

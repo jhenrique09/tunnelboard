@@ -40,13 +40,20 @@ export function unavailablePageCertificateView(
       ? { message: 'settings_unavailable_page_https_service_outdated', actions: [] }
       : { message: 'settings_unavailable_page_https_service', actions: [] };
   }
+  const browsers = https.store === 'browsers';
   if (https.installed && https.trusted) {
-    return { message: 'settings_unavailable_page_https_trusted', actions: ['remove'] };
+    return {
+      message: browsers ? 'settings_unavailable_page_https_trusted_browsers' : 'settings_unavailable_page_https_trusted',
+      actions: ['remove']
+    };
   }
   if (https.installed) {
     // Installed but not trusted (trust declined or revoked): it can be trusted
     // again, and it must also be removable.
     return { message: 'settings_unavailable_page_https_untrusted', actions: ['install', 'remove'] };
   }
-  return { message: 'settings_unavailable_page_https_missing', actions: ['install'] };
+  return {
+    message: browsers ? 'settings_unavailable_page_https_missing_browsers' : 'settings_unavailable_page_https_missing',
+    actions: ['install']
+  };
 }

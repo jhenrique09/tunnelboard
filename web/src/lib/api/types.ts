@@ -80,6 +80,8 @@ export interface UnavailablePageInfo {
     reason?: 'service_unavailable' | 'service_outdated';
     /** Older spelling of `reason === 'service_outdated'`; kept by the backend. */
     service_outdated?: boolean;
+    /** What trusts the certificate: the system, or only the user's browsers (Linux). */
+    store?: 'system' | 'browsers';
     installed: boolean;
     trusted: boolean;
   };

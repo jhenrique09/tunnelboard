@@ -390,7 +390,7 @@ class TrustTestCase(unittest.TestCase):
 
     def test_an_untrusted_authority_is_reported(self):
         trust = self.trust(RecordingRunner({"verify-cert": 1}))
-        self.assertEqual(trust.status(self.settings), {"supported": True, "available": True, "installed": True, "trusted": False})
+        self.assertEqual(trust.status(self.settings), {"supported": True, "available": True, "store": "system", "installed": True, "trusted": False})
 
     def test_install_trusts_for_ssl_in_the_login_keychain_only(self):
         runner = RecordingRunner()
