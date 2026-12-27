@@ -1398,9 +1398,17 @@ def main(arguments: list[str] | None = None) -> int:
                 )
                 print(json.dumps(result.to_dict(), sort_keys=True))
                 if platform.system() == "Linux":
+                    from .routing_service import installation_marker_path
                     from .unavailable_page_linux import forget_page_authorities
 
                     forget_page_authorities()
+                    # The package removes the service next. A marker left behind
+                    # would report it as failed after a reinstallation.
+                    configuration = options.config or paths.config
+                    if configuration.is_file():
+                        installation_marker_path(load_settings(configuration)).unlink(
+                            missing_ok=True
+                        )
                 for failure in result.failures:
                     print(_desktop_text("cli.error", detail=failure), file=sys.stderr)
                 # Every removal was attempted; a non-zero status still tells the

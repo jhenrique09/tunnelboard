@@ -289,6 +289,44 @@ class UninstallCleanupTestCase(unittest.TestCase):
 
 
 class UninstallCleanupCommandTestCase(unittest.TestCase):
+    def setUp(self):
+        from unittest.mock import patch
+
+        # The command reaches the browsers of whoever runs it.
+        self.forgotten = self.enterContext(
+            patch("tunnelboard.unavailable_page_linux.forget_page_authorities")
+        )
+
+    def test_package_removal_on_linux_forgets_the_service_and_its_certificate(self):
+        import io
+        from contextlib import redirect_stdout
+        from unittest.mock import patch
+
+        from tunnelboard import desktop
+        from tunnelboard.uninstall_cleanup import UninstallCleanupResult
+
+        for system, kept in (("Linux", False), ("Darwin", True)):
+            with self.subTest(system=system), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                write_config(root)
+                marker = root / "data/runtime/routing-service/installation.json"
+                marker.parent.mkdir(parents=True)
+                marker.write_text("{}", encoding="utf-8")
+                paths = ApplicationPaths(RuntimeEnvironment.CHECKOUT, root, root)
+                self.forgotten.reset_mock()
+                with patch.object(
+                    desktop.ApplicationPaths, "detect", return_value=paths
+                ), patch(
+                    "tunnelboard.uninstall_cleanup.cleanup_managed_runtime",
+                    return_value=UninstallCleanupResult((), (), ()),
+                ), patch.object(
+                    desktop.platform, "system", return_value=system
+                ), redirect_stdout(io.StringIO()):
+                    status = desktop.main(["--uninstall-cleanup-runtime"])
+                self.assertEqual(status, 0)
+                self.assertEqual(marker.is_file(), kept)
+                self.assertEqual(self.forgotten.called, not kept)
+
     def test_partial_cleanup_prints_the_report_and_exits_non_zero(self):
         import io
         from contextlib import redirect_stderr, redirect_stdout
