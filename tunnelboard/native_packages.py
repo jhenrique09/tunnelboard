@@ -49,6 +49,9 @@ DEBIAN_RECOMMENDATIONS = ("systemd-resolved",)
 RPM_DEPENDENCIES = (
     "gtk3",
     "webkit2gtk4.1",
+    # Holds the D-Bus introspection data the tray icon needs; nothing else is sure to
+    # install it on Fedora.
+    "gobject-introspection",
     "libayatana-appindicator-gtk3",
     "gnome-keyring",
     "nss-tools",
