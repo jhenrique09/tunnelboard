@@ -723,7 +723,12 @@ class TunnelBoardApplicationTestCase(unittest.TestCase):
         import contextlib
         import io
 
-        application = TunnelBoardApplication(self.config, operation_executor=self.executor)
+        # Without the installed service's trust, whose own thread logs here too.
+        application = TunnelBoardApplication(
+            self.config,
+            operation_executor=self.executor,
+            host_tun_provider_factory=lambda _settings: None,
+        )
         failures = ["service down", "service down", "service down", None, "refused", "refused"]
 
         class Publisher:
