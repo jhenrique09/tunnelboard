@@ -1136,6 +1136,49 @@ class TrayIntegrationTestCase(unittest.TestCase):
         self.assertEqual(tray_icon(paths, dark_interface=False).size, (64, 64))
         self.assertNotEqual(dark_pixels, white_pixels)
 
+    def test_linux_tray_icon_contrasts_with_the_desktop_panel(self):
+        root = Path(__file__).resolve().parent.parent
+        paths = ApplicationPaths(RuntimeEnvironment.CHECKOUT, root, root)
+        white = tray_icon(paths, dark_interface=True).tobytes()
+        dark = tray_icon(paths, dark_interface=False).tobytes()
+
+        def rendered(desktop, files=None, **variables):
+            with tempfile.TemporaryDirectory() as directory:
+                for name, content in (files or {}).items():
+                    path = Path(directory) / name
+                    path.parent.mkdir(exist_ok=True)
+                    path.write_text(content, encoding="utf-8")
+                environment = {
+                    "XDG_CURRENT_DESKTOP": desktop,
+                    "XDG_CONFIG_HOME": directory,
+                    **variables,
+                }
+                return tray_icon(
+                    paths, system="Linux", environment=environment
+                ).tobytes()
+
+        light_windows = "[Colors:Window]\nBackgroundNormal=239,240,241\n"
+        dark_windows = "[Colors:Window]\nBackgroundNormal=32,35,38\n"
+        twilight = {
+            "kdedefaults/plasmarc": "[Theme]\nname=breeze-dark\n",
+            "kdeglobals": light_windows,
+        }
+        for desktop, files, expected in (
+            ("GNOME", None, white),
+            ("ubuntu:GNOME", None, white),
+            ("GNOME-Classic:GNOME", None, dark),
+            ("KDE", None, dark),
+            ("KDE", twilight, white),
+            ("KDE", {**twilight, "plasmarc": "[Theme]\nname=breeze-light\n"}, dark),
+            ("KDE", {"kdeglobals": light_windows}, dark),
+            ("KDE", {"kdeglobals": dark_windows}, white),
+            ("KDE", {"kdeglobals": "[General]\nColorScheme=BreezeDark\n"}, white),
+            ("XFCE", None, dark),
+        ):
+            with self.subTest(desktop=desktop, files=files):
+                self.assertEqual(rendered(desktop, files), expected)
+        self.assertEqual(rendered("XFCE", GTK_THEME="Adwaita:dark"), white)
+
     def test_tray_status_distinguishes_standby_healthy_and_attention(self):
         self.assertEqual(tray_status({}), "standby")
         self.assertEqual(

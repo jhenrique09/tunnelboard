@@ -556,7 +556,7 @@ def application_icon_path(
 
 
 def _uses_dark_interface(
-    *, system: str, appkit: Any | None = None, environment: dict[str, str] | None = None
+    *, system: str, appkit: Any | None = None, environment: Mapping[str, str] | None = None
 ) -> bool:
     if system == "Darwin":
         if appkit is None:
@@ -582,11 +582,63 @@ def _uses_dark_interface(
             return light_theme == 0
         except (ImportError, OSError):
             return False
-    variables = os.environ if environment is None else environment
-    theme = " ".join(
-        variables.get(name, "") for name in ("GTK_THEME", "XDG_CURRENT_DESKTOP")
-    )
+    return _linux_panel_is_dark(os.environ if environment is None else environment)
+
+
+def _linux_panel_is_dark(environment: Mapping[str, str]) -> bool:
+    """Whether the panel holding the tray is dark, which windows need not share."""
+    desktops = environment.get("XDG_CURRENT_DESKTOP", "").lower().split(":")
+    if "gnome-classic" in desktops:
+        return False
+    if "gnome" in desktops:
+        # GNOME Shell draws its top bar dark in both the light and the dark style.
+        return True
+    if "kde" in desktops:
+        return _plasma_panel_is_dark(environment)
+    theme = " ".join((environment.get("GTK_THEME", ""), *desktops))
     return "dark" in theme.lower()
+
+
+def _plasma_panel_is_dark(environment: Mapping[str, str]) -> bool:
+    configuration = Path(
+        environment.get("XDG_CONFIG_HOME")
+        or Path(environment.get("HOME") or Path.home()) / ".config"
+    )
+    # The global theme writes its own defaults beside the user's choices.
+    sources = (configuration, configuration / "kdedefaults")
+
+    def setting(name: str, group: str, key: str) -> str:
+        return next(
+            filter(None, (_kde_setting(source / name, group, key) for source in sources)),
+            "",
+        )
+
+    theme = setting("plasmarc", "Theme", "name").lower()
+    if "dark" in theme:
+        return True
+    if "light" in theme:
+        return False
+    # Every other Plasma style takes its colors from the color scheme.
+    background = setting("kdeglobals", "Colors:Window", "BackgroundNormal").split(",")
+    try:
+        red, green, blue = (int(value) for value in background[:3])
+    except ValueError:
+        return "dark" in setting("kdeglobals", "General", "ColorScheme").lower()
+    return 299 * red + 587 * green + 114 * blue < 128_000
+
+
+def _kde_setting(path: Path, group: str, key: str) -> str:
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeDecodeError):
+        return ""
+    current = ""
+    for line in map(str.strip, lines):
+        if line.startswith("[") and line.endswith("]"):
+            current = line[1:-1]
+        elif current == group and line.partition("=")[0].strip() == key:
+            return line.partition("=")[2].strip()
+    return ""
 
 
 def tray_icon(
