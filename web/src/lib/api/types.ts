@@ -29,7 +29,7 @@ export type VpnStatus =
   | 'stopped'
   | 'unknown';
 
-export type DesktopWindowAction = 'minimize' | 'toggle_maximize' | 'close';
+export type DesktopWindowAction = 'minimize' | 'toggle_maximize' | 'start_drag' | 'close';
 export type DesktopWindowPlatform = 'macos' | 'windows' | 'linux';
 
 export interface DesktopWindowActionResult {

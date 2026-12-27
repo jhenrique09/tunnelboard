@@ -26,6 +26,7 @@ from .app_paths import ApplicationPaths, DEFAULT_PATHS
 from .application import CONNECTION_MONITOR_INTERVAL_SECONDS, TunnelBoardApplication
 from .desktop_bridge import DesktopBridge
 from .desktop_clipboard import read_desktop_clipboard
+from .desktop_linux import LinuxDesktopWindow
 from .desktop_logging import desktop_output
 from .core import load_settings
 from .errors import TunnelBoardError
@@ -48,6 +49,8 @@ from .tray import (
 
 DESKTOP_FRAGMENT = "tunnelboard_transport=pywebview"
 FRONTEND_LOAD_CHECK_DELAY_SECONDS = 0.5
+WINDOW_SIZE = (1280, 820)
+MINIMUM_WINDOW_SIZE = (900, 620)
 
 
 def save_desktop_file(
@@ -368,6 +371,9 @@ class DesktopApplication:
         exit_task_runner=run_desktop_exit_task,
         tray_host_probe: Callable[[], bool] = linux_status_notifier_available,
         tray_action_runner: Callable[[Callable[[], None]], None] = run_desktop_background_task,
+        linux_window_factory: Callable[..., Any] | None = (
+            LinuxDesktopWindow if platform.system() == "Linux" else None
+        ),
     ) -> None:
         self.paths = paths
         self.config_path = config_path or paths.config
@@ -391,6 +397,8 @@ class DesktopApplication:
         self.exit_task_runner = exit_task_runner
         self.tray_host_probe = tray_host_probe
         self.tray_action_runner = tray_action_runner
+        self.linux_window_factory = linux_window_factory
+        self.linux_window: Any | None = None
         # A positive origin check holds for one document. pywebview fires
         # before_load for every new document before it exposes the bridge, and
         # _before_load starts a new generation, so a cached approval never
@@ -524,10 +532,11 @@ class DesktopApplication:
                 "TunnelBoard",
                 self.url,
                 js_api=self.bridge.javascript_api(),
-                width=1280,
-                height=820,
-                min_size=(900, 620),
-                resizable=False,
+                width=WINDOW_SIZE[0],
+                height=WINDOW_SIZE[1],
+                min_size=MINIMUM_WINDOW_SIZE,
+                # A Linux window manager maximizes and tiles only a resizable window.
+                resizable=self.linux_window_factory is not None,
                 frameless=True,
                 easy_drag=False,
                 text_select=True,
@@ -535,6 +544,13 @@ class DesktopApplication:
                 confirm_close=False,
                 background_color="#071017",
             )
+            if self.linux_window_factory is not None:
+                self.linux_window = self.linux_window_factory(
+                    self.window,
+                    preferred_size=WINDOW_SIZE,
+                    minimum_size=MINIMUM_WINDOW_SIZE,
+                )
+                self.window.events.before_show += self.linux_window.attach
             self.window.events.closing += self._on_closing
             self.window.events.closed += self._on_closed
             self.window.events.before_load += self._before_load
@@ -578,6 +594,9 @@ class DesktopApplication:
                 pass
             self._dock_hidden = False
         try:
+            if self.linux_window is not None:
+                self.linux_window.reveal()
+                return
             # Keep the maximized state and its restore geometry: the window is
             # not resizable, so only toggle_maximize can bring it back.
             self.window.show()
@@ -592,14 +611,29 @@ class DesktopApplication:
             raise TunnelBoardError("desktop window is unavailable")
         if action == "minimize":
             window.minimize()
+        elif action == "start_drag" and self.linux_window is not None:
+            self.linux_window.start_drag()
+            return {"action": action, "maximized": self.linux_window.maximized}
         elif action == "toggle_maximize":
+            if self.linux_window is not None:
+                return {
+                    "action": action,
+                    "maximized": self.linux_window.toggle_maximize(),
+                }
             with self._window_lock:
                 return self._toggle_maximize(window)
         elif action == "close":
             self.desktop_scheduler(self._close_window)
         else:
             raise TunnelBoardError("desktop window action is invalid")
-        return {"action": action, "maximized": self._window_maximized}
+        return {
+            "action": action,
+            "maximized": (
+                self._window_maximized
+                if self.linux_window is None
+                else self.linux_window.maximized
+            ),
+        }
 
     def _toggle_maximize(self, window: Any) -> dict[str, object]:
         if self._window_maximized:

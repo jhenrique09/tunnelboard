@@ -18,8 +18,19 @@
     onaction: (action: DesktopWindowAction) => Promise<DesktopWindowActionResult | null>;
   } = $props();
 
-  let maximized = $state(false);
+  // The Linux host reports the real state, which a tiling shortcut or a drag to the
+  // screen edge also changes; elsewhere only these buttons change it.
+  let maximized = $state(typeof document !== 'undefined' && document.documentElement.dataset.windowMaximized === 'true');
   let busy = $state(false);
+
+  function windowStateChanged(event: Event) {
+    maximized = (event as CustomEvent<{ maximized: boolean }>).detail.maximized;
+  }
+
+  $effect(() => {
+    window.addEventListener('tunnelboard:window-state', windowStateChanged);
+    return () => window.removeEventListener('tunnelboard:window-state', windowStateChanged);
+  });
 
   async function perform(action: DesktopWindowAction) {
     if (busy) return;

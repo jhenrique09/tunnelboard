@@ -8,4 +8,4 @@ Icon=app.tunnelboard.desktop
 Terminal=false
 Categories=Network;System;
 StartupNotify=true
-StartupWMClass=TunnelBoard
+StartupWMClass=app.tunnelboard

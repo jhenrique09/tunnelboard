@@ -179,7 +179,7 @@ class DesktopBridge:
         if set(payload) != {"action"} or self.window_action is None:
             raise TunnelBoardError("desktop window action is unavailable")
         action = payload.get("action")
-        if action not in {"minimize", "toggle_maximize", "close"}:
+        if action not in {"minimize", "toggle_maximize", "start_drag", "close"}:
             raise TunnelBoardError("desktop window action is invalid")
         return self.window_action(action)
 

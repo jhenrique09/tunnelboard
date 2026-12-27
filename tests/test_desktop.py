@@ -57,6 +57,7 @@ class FakeWindow:
             closing=Event(),
             closed=Event(),
             before_load=Event(),
+            before_show=Event(),
             shown=Event(),
             loaded=Event(),
         )
@@ -311,7 +312,7 @@ class DesktopApplicationTestCase(unittest.TestCase):
     def application(
         self, *, tray_only=False, dev_url=None, policies=None, load_count=1,
         show_in_tray=True, termination_handlers=None, dock_icons=None,
-        tray_host=True,
+        tray_host=True, linux_window_factory=None,
     ):
         FakeDomain.show_in_tray = show_in_tray
         FakeDomain.routing_reconciliations = 0
@@ -354,6 +355,7 @@ class DesktopApplicationTestCase(unittest.TestCase):
             # host, so the default would make these tests depend on the host
             # platform. Tests choose whether the tray icon is visible.
             tray_host_probe=lambda: tray_host,
+            linux_window_factory=linux_window_factory,
         )
         return app, webview
 
@@ -465,6 +467,35 @@ class DesktopApplicationTestCase(unittest.TestCase):
         self.assertFalse(webview.created[2]["easy_drag"])
         self.assertTrue(webview.created[2]["text_select"])
         self.assertFalse(webview.started_options["debug"])
+
+    def test_linux_controls_the_window_through_its_native_frame(self):
+        frame = Mock(maximized=False)
+        frame.toggle_maximize.return_value = True
+        factory = Mock(return_value=frame)
+        application, webview = self.application(linux_window_factory=factory)
+
+        application.run()
+
+        self.assertTrue(webview.created[2]["resizable"])
+        factory.assert_called_once_with(
+            webview.window, preferred_size=(1280, 820), minimum_size=(900, 620)
+        )
+        self.assertIn(frame.attach, webview.window.events.before_show.handlers)
+        frame.reveal.assert_called()
+        # Restoring would undo a maximized window every time the tray opens it.
+        self.assertEqual(webview.window.restored, 0)
+        application.window = webview.window
+        self.assertTrue(application._control_window("toggle_maximize")["maximized"])
+        self.assertEqual(webview.window.maximized_calls, 0)
+        application._control_window("start_drag")
+        frame.start_drag.assert_called_once_with()
+
+    def test_other_platforms_refuse_the_native_drag(self):
+        application, _webview = self.application()
+        application.run()
+        application.window = Mock()
+        with self.assertRaisesRegex(TunnelBoardError, "action is invalid"):
+            application._control_window("start_drag")
 
     def test_development_refuses_to_reuse_an_existing_instance(self):
         application, webview = self.application(dev_url="http://127.0.0.1:5173/")

@@ -34,6 +34,12 @@
   const routeUpdates = $derived(routeReviewConnections(dashboard.vpns));
   const routeUpdatesMenu = $derived(routeUpdatesMenuText(routeUpdates.length));
 
+  // On Linux the compositor owns window placement, so it has to perform the drag.
+  const nativeDrag = {
+    start: () => void onwindowaction('start_drag'),
+    toggleMaximize: () => void onwindowaction('toggle_maximize')
+  };
+
   // Arrow keys move between the tabs and select the one they reach; only the
   // selected tab is in the Tab order.
   function tabKeydown(event: KeyboardEvent) {
@@ -50,7 +56,7 @@
      class to this element, and a changing class expression would overwrite it. -->
 <div
   class="workspace-bar"
-  use:windowDragRegion={Boolean(windowControls)}
+  use:windowDragRegion={{ enabled: Boolean(windowControls), native: windowControls?.platform === 'linux' ? nativeDrag : undefined }}
   class:desktop-window={Boolean(windowControls)}
   class:right-window-controls={Boolean(windowControls && windowControls.platform !== 'macos')}
 >
