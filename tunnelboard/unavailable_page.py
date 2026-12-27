@@ -764,6 +764,10 @@ class UnavailablePageTrust:
             self.install(settings)
             return "installed"
 
+    def claim_new_browsers(self) -> bool:
+        """Whether a browser with its own trust store appeared since the last call."""
+        return False
+
     def install(self, settings: Any) -> dict[str, Any]:
         with self._change_lock:
             return self._install(settings)

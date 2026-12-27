@@ -734,6 +734,13 @@ class TunnelBoardApplication:
             )
             self.unavailable_page.publish(settings, document)
             failure = getattr(self.unavailable_page, "last_error", None)
+            if (
+                failure is None
+                and enabled
+                and self.unavailable_trust is not None
+                and self.unavailable_trust.claim_new_browsers()
+            ):
+                self._unavailable_trust_due = True
             if failure is None and enabled and self._unavailable_trust_due:
                 self._unavailable_trust_due = False
                 # Off the monitor: the system may wait for the operator's answer.
@@ -751,7 +758,7 @@ class TunnelBoardApplication:
         self._report_unavailable_page_failure(failure)
 
     def _trust_unavailable_page_after_service_start(self, settings) -> None:
-        """Trust the page certificate whenever the routing service comes up."""
+        """Trust the page certificate when the service or a new browser comes up."""
         trust = self.unavailable_trust
         if trust is None or not trust.supported:
             return

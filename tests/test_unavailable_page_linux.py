@@ -3,6 +3,7 @@
 
 """Browser trust on Linux, against a stand-in for certutil and the real one."""
 
+import os
 import shutil
 import ssl
 import subprocess
@@ -96,7 +97,7 @@ class LinuxTrustTestCase(unittest.TestCase):
     def test_ensuring_trust_also_reaches_a_later_firefox_profile(self):
         self.assertEqual(self.trust.ensure(self.settings), "installed")
         profile = self.profile()
-        self.assertEqual(self.trust.ensure(self.settings), "trusted")
+        self.assertEqual(self.trust.ensure(self.settings), "installed")
         self.assertEqual([trust for _der, trust in self.certutil.databases[profile]], ["C,,"])
         added = [call for call in self.certutil.calls if call[1] == "-A"]
         self.assertEqual(self.trust.ensure(self.settings), "trusted")
@@ -106,6 +107,20 @@ class LinuxTrustTestCase(unittest.TestCase):
         self.trust.remember_decline(self.settings, True)
         self.assertEqual(self.trust.ensure(self.settings), "declined")
         self.assertEqual(self.certutil.databases[profile], [])
+
+    def test_a_firefox_profile_is_claimed_once_after_it_settles(self):
+        self.assertFalse(self.trust.claim_new_browsers())
+        database = self.profile() / "cert9.db"
+        self.assertFalse(self.trust.claim_new_browsers(), "Firefox may still be writing it")
+        past = database.stat().st_mtime - 60
+        os.utime(database, (past, past))
+        self.assertTrue(self.trust.claim_new_browsers())
+        self.assertFalse(self.trust.claim_new_browsers())
+
+    def test_a_later_profile_that_refuses_is_not_reported_as_reached(self):
+        self.trust.ensure(self.settings)
+        self.certutil.protected.add(self.profile())
+        self.assertEqual(self.trust.ensure(self.settings), "trusted")
 
     def test_installing_again_leaves_one_entry(self):
         self.trust.install(self.settings)

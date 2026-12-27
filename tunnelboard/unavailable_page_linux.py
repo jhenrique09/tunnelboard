@@ -16,6 +16,7 @@ import shutil
 import ssl
 import subprocess
 import tempfile
+import time
 from pathlib import Path
 from typing import Any
 
@@ -45,6 +46,8 @@ FIREFOX_PROFILES = (
 )
 # Entries sharing the authority's name are removed one at a time.
 MAX_ENTRIES = 16
+# A browser that just created its database may still be writing it.
+NEW_DATABASE_SETTLE_SECONDS = 5.0
 
 
 class LinuxUnavailablePageTrust(UnavailablePageTrust):
@@ -63,6 +66,7 @@ class LinuxUnavailablePageTrust(UnavailablePageTrust):
         super().__init__(client_factory, system="Linux", **options)
         self.home = home or Path.home()
         self.certutil = certutil or shutil.which("certutil")
+        self._claimed: set[Path] = set()
 
     @property
     def supported(self) -> bool:
@@ -152,33 +156,57 @@ class LinuxUnavailablePageTrust(UnavailablePageTrust):
             self._clear(database)
             raise TunnelBoardError(f"the certificate could not be added to {database}")
 
+    def claim_new_browsers(self) -> bool:
+        """Notice a Firefox profile created while the application runs, once each.
+
+        Connection monitoring calls this on every poll, so it only looks at files.
+        """
+        settled = time.time() - NEW_DATABASE_SETTLE_SECONDS
+        found = set()
+        for database in self._other_databases():
+            try:
+                if (
+                    database not in self._claimed
+                    and (database / DATABASE_FILE).stat().st_mtime <= settled
+                ):
+                    found.add(database)
+            except OSError:
+                continue
+        self._claimed |= found
+        return bool(found)
+
     def ensure(self, settings: Any, before=None) -> str:
         with self._change_lock:
             outcome = super().ensure(settings, before)
-            if outcome == "trusted":
-                self._trust_new_browsers(settings)
+            if outcome == "trusted" and self._trust_new_browsers(settings):
+                return "installed"
             return outcome
 
-    def _trust_new_browsers(self, settings: Any) -> None:
+    def _trust_new_browsers(self, settings: Any) -> bool:
         """Reach a Firefox profile created after the authority was trusted."""
         certificate = self._certificate(settings, "read").get("certificate")
         if not certificate:
-            return
+            return False
         der = validate_authority_certificate(certificate)
         missing = [item for item in self._other_databases() if der not in self._entries(item)]
-        if missing:
-            directory, paths = self._files({"authority": certificate})
-            with directory:
-                self._trust_each(missing, paths["authority"])
+        if not missing:
+            return False
+        directory, paths = self._files({"authority": certificate})
+        with directory:
+            return self._trust_each(missing, paths["authority"])
 
-    def _trust_each(self, databases: list[Path], authority: str) -> None:
+    def _trust_each(self, databases: list[Path], authority: str) -> bool:
+        """Trust the authority where possible; whether any database accepted it."""
+        accepted = False
         for database in databases:
             try:
                 self._trust(database, authority)
+                accepted = True
             except (TunnelBoardError, OSError, subprocess.SubprocessError):
                 # A Firefox profile with a primary password refuses the change. That
                 # browser keeps warning; the others still show the page.
                 continue
+        return accepted
 
     def _add(self, authority: str) -> bool:
         shared = self._shared_database()

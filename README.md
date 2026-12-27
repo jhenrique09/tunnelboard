@@ -210,10 +210,11 @@ connection is back. It is on by default and can be turned off in **Settings**.
   key is deleted with the service.
 - On Linux there is no such confirmation. The authority is added to the current
   user's shared NSS database, which Chrome, Chromium, Edge, and Brave read, and to
-  each existing Firefox profile. Reopen a browser that was already open. A Firefox
-  profile with a primary password refuses the change and keeps showing a certificate
-  warning. Command-line tools do not trust the certificate. This needs `certutil`,
-  which the native packages install. Removing the package removes the trust.
+  each Firefox profile, including one created while TunnelBoard is running. Reopen a
+  browser that was already open. A Firefox profile with a primary password refuses
+  the change and keeps showing a certificate warning. Command-line tools do not
+  trust the certificate. This needs `certutil`, which the native packages install.
+  Removing the package removes the trust.
 - Websites whose names resolve only through a connection's internal DNS cannot reach
   the page while that connection is down, because the name never resolves; the
   browser shows its usual name-resolution error.

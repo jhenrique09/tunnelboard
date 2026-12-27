@@ -645,6 +645,9 @@ class TunnelBoardApplicationTestCase(unittest.TestCase):
             def trusted_cached(self, _settings):
                 return True
 
+            def claim_new_browsers(self):
+                return False
+
             def status(self, _settings):
                 return {"supported": True, "available": True, "installed": True, "trusted": True}
 
@@ -889,8 +892,13 @@ class TunnelBoardApplicationTestCase(unittest.TestCase):
                 raise outcome
             return outcome
 
+        new_browsers = []
         application.unavailable_trust = SimpleNamespace(
-            supported=True, store="browsers", ensure=ensure, trusted_cached=lambda _s: False
+            supported=True,
+            store="browsers",
+            ensure=ensure,
+            trusted_cached=lambda _s: False,
+            claim_new_browsers=lambda: bool(new_browsers) and new_browsers.pop(),
         )
         settings = load_settings(self.config)
 
@@ -917,13 +925,19 @@ class TunnelBoardApplicationTestCase(unittest.TestCase):
                 poll(None)
             self.assertEqual(len(asked), 4)
             self.assertEqual(len(notices), 1)
+            outcomes.append("installed")
+            new_browsers.append(True)
+            poll(None)
+            poll(None)
+            self.assertEqual(asked[4:], ["installed"], "a new browser needs the certificate")
+            self.assertEqual(len(notices), 2)
 
             application.update_application_preferences(
                 show_in_tray=True, start_at_login=False, locale="system", unavailable_page=False
             )
             poll("service down")
             poll(None)
-            self.assertEqual(len(asked), 4, "a page turned off needs no certificate")
+            self.assertEqual(len(asked), 5, "a page turned off needs no certificate")
 
     def test_tests_never_reach_the_installed_routing_service(self):
         application = TunnelBoardApplication(
