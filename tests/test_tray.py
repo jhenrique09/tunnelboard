@@ -514,7 +514,7 @@ class DesktopTrayControllerTestCase(unittest.TestCase):
             def __init__(self, *_args, **_kwargs):
                 pass
 
-            def run_detached(self):
+            def run_detached(self, setup=None):
                 pass
 
         def menu_item(label, *_args, **_kwargs):
@@ -557,7 +557,7 @@ class DesktopTrayControllerTestCase(unittest.TestCase):
             def __init__(self, *_args, **_kwargs):
                 pass
 
-            def run_detached(self):
+            def run_detached(self, setup=None):
                 pass
 
         def menu_item(label, action, **_kwargs):
@@ -612,7 +612,7 @@ class DesktopTrayControllerTestCase(unittest.TestCase):
             def __init__(self, *_args, **_kwargs):
                 pass
 
-            def run_detached(self):
+            def run_detached(self, setup=None):
                 pass
 
         def menu_item(label, action, **_kwargs):
@@ -964,6 +964,31 @@ class TrayIntegrationTestCase(unittest.TestCase):
             ],
         )
 
+    def test_a_notification_from_before_the_icon_waits_for_it(self):
+        delivered = []
+        presentation = DesktopTrayController(
+            on_open=lambda: None,
+            on_quit=lambda: None,
+            lifecycle=SimpleNamespace(),
+            autostart=SimpleNamespace(enabled=lambda: False),
+        ).presentation
+        presentation.notify("TunnelBoard", "Help page ready")
+        self.assertEqual(delivered, [])
+
+        icon = SimpleNamespace(
+            HAS_NOTIFICATION=True,
+            visible=False,
+            notify=lambda body, title: delivered.append((title, body, icon.visible)),
+        )
+        icon.run_detached = lambda setup: setup(icon)
+        presentation.icon = icon
+        presentation.start()
+        presentation.notify("TunnelBoard", "Connected")
+        self.assertEqual(
+            delivered,
+            [("TunnelBoard", "Help page ready", True), ("TunnelBoard", "Connected", True)],
+        )
+
     def test_macos_routine_notification_uses_the_branded_center(self):
         delivered = []
         tray = DesktopTrayController(
@@ -1086,7 +1111,7 @@ class TrayIntegrationTestCase(unittest.TestCase):
             def __init__(self, *_args, **kwargs):
                 captured.update(kwargs)
 
-            def run(self):
+            def run(self, setup=None):
                 pass
 
             def stop(self):

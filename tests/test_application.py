@@ -799,6 +799,8 @@ class TunnelBoardApplicationTestCase(unittest.TestCase):
             host_tun_provider_factory=lambda _settings: None,
         )
         application.unavailable_page = publisher
+        notices = []
+        application.notification_sink = lambda *arguments: notices.append(arguments)
         updates = []
         update = lambda *arguments, **_details: updates.append(arguments[0])
         settings = SimpleNamespace()
@@ -811,6 +813,7 @@ class TunnelBoardApplicationTestCase(unittest.TestCase):
         self.assertEqual(application.unavailable_trust.installs, 1)
         self.assertEqual(updates, ["trusting_certificate"])
         self.assertEqual(publisher.resets, 1, "the next lease must announce HTTPS")
+        self.assertEqual(len(notices), 1, "open browsers must be reopened")
 
         application.unavailable_trust = Trust(trusted=True)
         self.assertEqual(
@@ -818,6 +821,7 @@ class TunnelBoardApplicationTestCase(unittest.TestCase):
             "trusted",
         )
         self.assertEqual(application.unavailable_trust.installs, 0)
+        self.assertEqual(len(notices), 1)
 
         application.unavailable_trust = Trust(refuse=True)
         self.assertEqual(

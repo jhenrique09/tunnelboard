@@ -773,9 +773,12 @@ class TunnelBoardApplication:
             return
         if self.unavailable_page is not None:
             self.unavailable_page.reset()
+        self._ask_to_reopen_browsers(trust)
+
+    def _ask_to_reopen_browsers(self, trust) -> None:
+        """A browser that was already open may not use the new certificate yet."""
         if trust.store != "browsers" or self.notification_sink is None:
             return
-        # A browser reads its database only when it starts.
         try:
             locale = effective_locale(self.preferences.read().locale)
             self.notification_sink(
@@ -2579,12 +2582,15 @@ class TunnelBoardApplication:
             # read as "not trusted" and skip or misreport the prompt.
             if not trust.wait_until_available(settings):
                 return "unavailable"
-            return trust.ensure(
+            outcome = trust.ensure(
                 settings,
                 lambda: update(
                     "trusting_certificate", "operation.unavailable_page.trusting"
                 ),
             )
+            if outcome == "installed":
+                self._ask_to_reopen_browsers(trust)
+            return outcome
         except UnavailablePageTrustDeclined:
             return "declined"
         except (TunnelBoardError, OSError, subprocess.SubprocessError, ValueError):

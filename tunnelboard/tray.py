@@ -16,6 +16,7 @@ import sys
 import threading
 import time
 import webbrowser
+from collections import deque
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Literal, Mapping
@@ -1115,6 +1116,7 @@ class TrayPresentationController:
         self.locale_preference = locale_preference
         self.action_notifications: MacOSActionNotificationCenter | None = None
         self.icon: Any | None = None
+        self._waiting_notifications: deque[tuple[str, str, str | None]] = deque(maxlen=8)
         self.menu: Any | None = None
         self.exit_animation: TrayExitAnimation | None = None
         self.status_animation: TrayExitAnimation | None = None
@@ -1338,12 +1340,18 @@ class TrayPresentationController:
 
     def start(self, *, macos_application: Any | None = None) -> None:
         self.create(macos_application=macos_application)
-        self.icon.run_detached()
+        self.icon.run_detached(setup=self._on_icon_ready)
 
     def run(self) -> None:
         if self.icon is None:
             raise TunnelBoardError("the tray presentation has not been created")
-        self.icon.run()
+        self.icon.run(setup=self._on_icon_ready)
+
+    def _on_icon_ready(self, icon: Any) -> None:
+        """Show the icon, then deliver what was announced before it existed."""
+        icon.visible = True
+        while self._waiting_notifications:
+            self.notify(*self._waiting_notifications.popleft())
 
     def set_visible(self, visible: bool) -> None:
         """Show or hide the status item without stopping the native event loop."""
@@ -1372,6 +1380,10 @@ class TrayPresentationController:
             self.browser_opener(safe)
 
     def notify(self, title: str, message: str, action_url: str | None = None) -> None:
+        if self.icon is None and self.action_notifications is None:
+            # The icon is created only once the window has loaded.
+            self._waiting_notifications.append((title, message, action_url))
+            return
         safe_action = safe_notification_action(action_url)
         if self.action_notifications is not None:
             try:
