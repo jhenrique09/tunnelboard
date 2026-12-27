@@ -168,13 +168,14 @@ class ReleaseWorkflowPlatformTestCase(unittest.TestCase):
 
     def test_publish_tolerates_only_the_macos_rpm_skip(self):
         publish = job(self.source, "publish")
-        self.assertIn("    needs: [prepare, package, rpm-package]\n", publish)
+        self.assertIn("    needs: [prepare, package, rpm-package, rpm-install]\n", publish)
         condition = publish.split("    if: >-\n", 1)[1].split("    runs-on:", 1)[0]
         self.assertEqual(
             " ".join(condition.split()),
             "!cancelled() && needs.prepare.result == 'success' "
             "&& needs.package.result == 'success' "
-            "&& (needs.rpm-package.result == 'success' "
+            "&& ((needs.rpm-package.result == 'success' "
+            "&& needs.rpm-install.result == 'success') "
             "|| (needs.prepare.outputs.platforms == 'macos' "
             "&& needs.rpm-package.result == 'skipped'))",
         )

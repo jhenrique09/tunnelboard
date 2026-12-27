@@ -1,0 +1,46 @@
+name: Desktop RPM installation
+
+# Installs the built RPM in a pristine Fedora container for every supported Fedora
+# release. The job that builds the package cannot prove this: its toolchain already
+# installs the libraries a user's machine may not have.
+on:
+  workflow_call:
+    inputs:
+      packages:
+        description: JSON list of objects with the host_target and runner of each RPM
+        required: true
+        type: string
+      artifact_prefix:
+        description: Artifact name before the host target
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  install:
+    strategy:
+      fail-fast: false
+      matrix:
+        fedora: ["44", "45"]
+        package: ${{ fromJSON(inputs.packages) }}
+    runs-on: ${{ matrix.package.runner }}
+    container: fedora:${{ matrix.fedora }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ inputs.artifact_prefix }}${{ matrix.package.host_target }}
+          path: desktop-artifacts
+      - name: Install the RPM and only its declared dependencies
+        run: dnf install --assumeyes ./desktop-artifacts/*.rpm
+      - name: Install the virtual display
+        run: dnf install --assumeyes xorg-x11-server-Xvfb
+      - name: Diagnose the installed application
+        env:
+          NO_AT_BRIDGE: "1"
+        run: xvfb-run --auto-servernum /usr/bin/tunnelboard --diagnose --diagnostic-output /tmp/tunnelboard-installed-diagnostic.json
+      - name: Remove the RPM
+        run: |
+          dnf remove --assumeyes tunnelboard
+          test ! -e /usr/bin/tunnelboard

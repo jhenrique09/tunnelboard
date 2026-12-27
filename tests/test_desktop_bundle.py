@@ -564,6 +564,29 @@ Load command 9
                     rpm_job,
                 )
 
+    def test_both_rpms_are_installed_in_pristine_fedora_containers(self):
+        workflows = Path(__file__).resolve().parent.parent / ".github/workflows"
+        reusable = (workflows / "desktop-rpm-install.yml").read_text(encoding="utf-8")
+        self.assertIn('fedora: ["44", "45"]', reusable)
+        self.assertIn("container: fedora:${{ matrix.fedora }}", reusable)
+        # The display server comes after the RPM, so a library the package wrongly
+        # claims to provide is missing here.
+        self.assertLess(
+            reusable.index("dnf install --assumeyes ./desktop-artifacts/*.rpm"),
+            reusable.index("dnf install --assumeyes xorg-x11-server-Xvfb"),
+        )
+        self.assertIn("/usr/bin/tunnelboard --diagnose", reusable)
+        self.assertIn("dnf remove --assumeyes tunnelboard", reusable)
+        for name, prefix in (
+            ("desktop-build.yml", "desktop-rpm-"),
+            ("desktop-release.yml", "release-rpm-"),
+        ):
+            source = (workflows / name).read_text(encoding="utf-8")
+            with self.subTest(workflow=name):
+                self.assertIn("uses: ./.github/workflows/desktop-rpm-install.yml", source)
+                self.assertIn(f"artifact_prefix: {prefix}\n", source)
+                self.assertIn(f"name: {prefix}${{{{ matrix.host_target }}}}", source)
+
     def test_windows_installed_diagnostic_reports_the_native_error(self):
         root = Path(__file__).resolve().parent.parent
         for name in ("desktop-build.yml", "desktop-release.yml"):

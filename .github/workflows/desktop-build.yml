@@ -240,3 +240,11 @@ jobs:
             desktop-artifacts/*-rpm.package-manifest.json
             desktop-artifacts/*-rpm.SHA256SUMS
           retention-days: 1
+
+  rpm-install:
+    if: needs.prepare.outputs.has_rpm == 'true'
+    needs: [prepare, rpm-package]
+    uses: ./.github/workflows/desktop-rpm-install.yml
+    with:
+      packages: ${{ toJSON(fromJSON(needs.prepare.outputs.rpm).include) }}
+      artifact_prefix: desktop-rpm-

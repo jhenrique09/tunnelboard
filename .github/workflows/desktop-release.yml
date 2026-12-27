@@ -357,15 +357,25 @@ jobs:
             desktop-artifacts/*-rpm.SHA256SUMS
           retention-days: 14
 
+  rpm-install:
+    if: needs.prepare.outputs.has_rpm == 'true'
+    needs: [prepare, rpm-package]
+    uses: ./.github/workflows/desktop-rpm-install.yml
+    with:
+      packages: >-
+        [{"host_target": "linux-x86_64", "runner": "ubuntu-22.04"},
+        {"host_target": "linux-arm64", "runner": "ubuntu-24.04-arm"}]
+      artifact_prefix: release-rpm-
+
   publish:
-    needs: [prepare, package, rpm-package]
-    # rpm-package is skipped only for a macOS-only release; any other skip,
+    needs: [prepare, package, rpm-package, rpm-install]
+    # The RPM jobs are skipped only for a macOS-only release; any other skip,
     # failure, or cancellation upstream still blocks publication.
     if: >-
       !cancelled()
       && needs.prepare.result == 'success'
       && needs.package.result == 'success'
-      && (needs.rpm-package.result == 'success'
+      && ((needs.rpm-package.result == 'success' && needs.rpm-install.result == 'success')
       || (needs.prepare.outputs.platforms == 'macos' && needs.rpm-package.result == 'skipped'))
     runs-on: ubuntu-22.04
     environment: desktop-release
