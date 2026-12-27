@@ -662,8 +662,13 @@ def inspect_runtime_availability(
     except RuntimeUnavailableError as error:
         installed = [failure for failure in error.failures if failure.state != "missing"]
         selected = installed[0] if installed else (error.failures[0] if error.failures else None)
-        if any(failure.state == "stopped" for failure in installed):
-            selected = next(failure for failure in installed if failure.state == "stopped")
+        stopped = [failure for failure in installed if failure.state == "stopped"]
+        if stopped:
+            # A Docker client alone reports a stopped daemon; distributions install one
+            # with Docker Compose for Podman, whose exact remedy is worth more.
+            selected = next(
+                (failure for failure in stopped if failure.remediation), stopped[0]
+            )
             label = "OrbStack" if selected.provider == "orbstack" else selected.kind.title()
             if selected.remediation is not None:
                 return (

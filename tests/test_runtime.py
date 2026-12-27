@@ -197,7 +197,8 @@ class RuntimeAdapterTestCase(unittest.TestCase):
         )
 
         def unavailable(_preference):
-            raise RuntimeUnavailableError((failure,))
+            docker = RuntimeFailure("docker", "stopped", "no daemon", "docker")
+            raise RuntimeUnavailableError((docker, failure))
 
         availability, _runtime = inspect_runtime_availability("auto", unavailable)
         document = availability.to_dict()
