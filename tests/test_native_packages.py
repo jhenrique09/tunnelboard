@@ -142,7 +142,7 @@ class NativePackageMetadataTestCase(unittest.TestCase):
         self.assertIn("uninstall-package", document)
         self.assertNotIn("systemctl", document)
 
-    def test_rpm_filters_only_versioned_symbols_from_bundled_pillow_libraries(self):
+    def test_rpm_filters_only_versioned_symbols_from_wheel_bundled_libraries(self):
         for requirement in (
             "libjpeg-31e2ca52.so.62.4.0(LIBJPEG_6.2)(64bit)",
             "libjpeg-f7df23c0.so.62.4.0(LIBJPEG_6.2)(64bit)",
@@ -152,13 +152,18 @@ class NativePackageMetadataTestCase(unittest.TestCase):
             "libpng16-5a20c924.so.16.58.0(PNG16_0)(64bit)",
             "libtiff-fc87e79d.so.6.2.0(LIBTIFF_4.0)(64bit)",
             "libtiff-fb36a6b9.so.6.2.0(LIBTIFF_4.0)(64bit)",
+            # A wheel update changes the hash, the version, and the symbols.
+            "liblzma-dcd007de.so.5.8.4(XZ_5.0)(64bit)",
+            "libtiff-0c352bdc.so.6.3.0(LIBTIFF_4.1)(64bit)",
         ):
             with self.subTest(requirement=requirement):
                 self.assertRegex(requirement, RPM_PRIVATE_SYMBOL_REQUIRES)
         for requirement in (
             "libjpeg.so.62(LIBJPEG_6.2)(64bit)",
-            "libpng16-5a20c924.so.16.58.0(UNEXPECTED)(64bit)",
-            "libtiff-fb36a6b9.so.6.2.1(LIBTIFF_4.0)(64bit)",
+            "libtiff.so.6(LIBTIFF_4.0)(64bit)",
+            "libatk-bridge-2.0.so.0(SYMBOL)(64bit)",
+            # The package itself provides the unversioned private names.
+            "libtiff-0c352bdc.so.6.3.0()(64bit)",
         ):
             with self.subTest(requirement=requirement):
                 self.assertNotRegex(requirement, RPM_PRIVATE_SYMBOL_REQUIRES)

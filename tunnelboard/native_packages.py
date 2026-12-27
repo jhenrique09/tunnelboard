@@ -55,11 +55,12 @@ RPM_DEPENDENCIES = (
     "systemd-resolved",
     "util-linux",
 )
+# Python wheels bundle libraries under names carrying an eight-digit content hash,
+# such as `libtiff-0c352bdc.so.6.3.0`. RPM derives versioned symbol requirements
+# for them that nothing can provide. No system library carries such a hash, so the
+# library versions are not pinned here and a wheel update needs no change.
 RPM_PRIVATE_SYMBOL_REQUIRES = (
-    r"^(libjpeg-[0-9a-f]+[.]so[.]62[.]4[.]0[(]LIBJPEG_6[.]2[)]|"
-    r"liblzma-[0-9a-f]+[.]so[.]5[.]8[.]3[(]XZ_5[.]0[)]|"
-    r"libpng16-[0-9a-f]+[.]so[.]16[.]58[.]0[(]PNG16_0[)]|"
-    r"libtiff-[0-9a-f]+[.]so[.]6[.]2[.]0[(]LIBTIFF_4[.]0[)])[(]64bit[)]$"
+    r"^lib[^()]+-[0-9a-f]{8}[.]so[.0-9]*[(][^()]+[)][(]64bit[)]$"
 )
 FORBIDDEN_PACKAGE_ACTIONS = (
     "<serviceinstall",
