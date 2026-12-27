@@ -588,7 +588,7 @@ class DesktopTrayControllerTestCase(unittest.TestCase):
         image = Image.new("RGBA", (64, 64), (255, 255, 255, 255))
         with patch("tunnelboard.tray.load_tray_backend", return_value=backend), patch(
             "tunnelboard.tray.tray_icon", return_value=image
-        ):
+        ), patch("tunnelboard.tray.platform.system", return_value="Darwin"):
             tray.start()
 
         self.assertIn("Favorites", labels)
@@ -597,6 +597,80 @@ class DesktopTrayControllerTestCase(unittest.TestCase):
         self.assertIn("Stop", labels)
         self.assertIn("Restart", labels)
         self.assertIn("Open sign-in", labels)
+
+    def test_the_linux_menu_never_nests_a_submenu_inside_another(self):
+        class Menu:
+            SEPARATOR = "---"
+
+            def __init__(self, *items):
+                self.items = items
+
+        def menu_item(label, action, **options):
+            return SimpleNamespace(label=label, action=action, options=options)
+
+        def outline(menu):
+            return [
+                item if item == Menu.SEPARATOR
+                else (item.label, outline(item.action)) if isinstance(item.action, Menu)
+                else item.label
+                for item in menu.items
+            ]
+
+        performed = []
+        backend = SimpleNamespace(Menu=Menu, MenuItem=menu_item)
+        tray = TrayPresentationController(
+            lifecycle_adapter=SimpleNamespace(schedule=lambda work: work()),
+            autostart=SimpleNamespace(enabled=lambda: False),
+            locale_preference="en",
+        )
+
+        def menu(*connections):
+            tray.set_connections(
+                connections,
+                on_action=lambda *arguments: performed.append(arguments),
+                on_open_details=lambda _name: None,
+            )
+            with patch("tunnelboard.tray.load_tray_backend", return_value=backend), patch(
+                "tunnelboard.tray.platform.system", return_value="Linux"
+            ):
+                tray.create_menu()
+            return tray.menu
+
+        def connection(name, favorite=False, group=None):
+            return TrayConnectionMenuItem(name, "stopped", favorite, group, ("start",))
+
+        def entry(name):
+            return (name, [f"{name} · Stopped", "Start"])
+
+        footer = [
+            "---", "Start automatically at login", "---", "Stop all connections and quit",
+        ]
+        self.assertEqual(
+            outline(menu(connection("customer-a"), connection("customer-b"))),
+            ["Open TunnelBoard", "---", entry("customer-a"), entry("customer-b"), *footer],
+        )
+        organized = menu(
+            connection("customer-a", favorite=True, group="Development"),
+            connection("customer-b", group="Development"),
+            connection("customer-c"),
+            connection("customer-d", favorite=True),
+        )
+        self.assertEqual(
+            outline(organized),
+            [
+                "Open TunnelBoard",
+                "---", "Favorites", entry("customer-a"), entry("customer-d"),
+                "---", ("Development", ["Start group", "Stop group"]), entry("customer-b"),
+                "---", "Ungrouped", entry("customer-c"),
+                *footer,
+            ],
+        )
+        self.assertEqual(outline(menu()), ["Open TunnelBoard", *footer[1:]])
+        group = next(
+            item for item in organized.items if getattr(item, "label", "") == "Development"
+        )
+        group.action.items[1].action()
+        self.assertEqual(performed, [("group:Development", "stop")])
 
     def test_connection_menu_offers_route_updates_for_affected_connections(self):
         entries = []

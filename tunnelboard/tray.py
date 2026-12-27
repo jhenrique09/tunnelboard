@@ -1211,13 +1211,67 @@ class TrayPresentationController:
             )
         return pystray.Menu(*entries)
 
+    def _connection_item(self, pystray: Any, item: TrayConnectionMenuItem) -> Any:
+        return pystray.MenuItem(item.name, self._connection_menu(pystray, item))
+
+    def _group_action_items(self, pystray: Any, name: str) -> list[Any]:
+        return [
+            pystray.MenuItem(
+                self.text(f"tray.group.{action}"),
+                lambda *_args, selected=action: self._schedule_connection_action(
+                    f"group:{name}", selected
+                ),
+                enabled=self.is_idle,
+            )
+            for action in ("start", "stop")
+        ]
+
+    def _linux_menu_entries(self, pystray: Any) -> list[Any]:
+        """List the connections in the menu itself, each one once.
+
+        Linux desktops draw this menu, not the application, and not all of them can
+        open a submenu inside another: Deepin's dock has one submenu window and closes
+        the whole menu instead. Only the first level may therefore hold submenus.
+        """
+        favorites = [item for item in self._connections if item.favorite]
+        groups: dict[str, list[TrayConnectionMenuItem]] = {}
+        ungrouped = []
+        for item in self._connections:
+            if item.group:
+                groups.setdefault(item.group, []).append(item)
+            elif not item.favorite:
+                ungrouped.append(item)
+        sections: list[list[Any]] = []
+
+        def heading(code: str) -> Any:
+            return pystray.MenuItem(self.text(code), None, enabled=False)
+
+        def connections(items: list[TrayConnectionMenuItem]) -> list[Any]:
+            return [self._connection_item(pystray, item) for item in items]
+
+        if favorites:
+            sections.append([heading("tray.favorites"), *connections(favorites)])
+        for name in sorted(groups, key=str.casefold):
+            actions = pystray.Menu(*self._group_action_items(pystray, name))
+            sections.append([
+                pystray.MenuItem(name, actions),
+                *connections([item for item in groups[name] if not item.favorite]),
+            ])
+        if ungrouped:
+            # Alone, the list needs no heading.
+            headings = [heading("tray.ungrouped")] if sections else []
+            sections.append([*headings, *connections(ungrouped)])
+        return [entry for section in sections for entry in (pystray.Menu.SEPARATOR, *section)]
+
     def _organization_menu_entries(self, pystray: Any) -> list[Any]:
+        if platform.system() == "Linux":
+            return self._linux_menu_entries(pystray)
         entries: list[Any] = []
         favorites = [item for item in self._connections if item.favorite]
         if favorites:
             entries.append(pystray.MenuItem(
                 self.text("tray.favorites"),
-                pystray.Menu(*(pystray.MenuItem(item.name, self._connection_menu(pystray, item)) for item in favorites)),
+                pystray.Menu(*(self._connection_item(pystray, item) for item in favorites)),
             ))
         groups: dict[str, list[TrayConnectionMenuItem]] = {}
         for item in self._connections:
@@ -1225,21 +1279,14 @@ class TrayPresentationController:
                 groups.setdefault(item.group, []).append(item)
         for name in sorted(groups, key=str.casefold):
             members = groups[name]
-            submenu = [pystray.MenuItem(item.name, self._connection_menu(pystray, item)) for item in members]
-            for action in ("start", "stop"):
-                submenu.append(pystray.MenuItem(
-                    self.text(f"tray.group.{action}"),
-                    lambda *_args, group=name, selected=action: self._schedule_connection_action(
-                        f"group:{group}", selected
-                    ),
-                    enabled=self.is_idle,
-                ))
+            submenu = [self._connection_item(pystray, item) for item in members]
+            submenu.extend(self._group_action_items(pystray, name))
             entries.append(pystray.MenuItem(name, pystray.Menu(*submenu)))
         ungrouped = [item for item in self._connections if not item.group]
         if ungrouped:
             entries.append(pystray.MenuItem(
                 self.text("tray.ungrouped"),
-                pystray.Menu(*(pystray.MenuItem(item.name, self._connection_menu(pystray, item)) for item in ungrouped)),
+                pystray.Menu(*(self._connection_item(pystray, item) for item in ungrouped)),
             ))
         return entries
 
