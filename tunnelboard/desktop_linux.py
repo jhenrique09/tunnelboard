@@ -44,10 +44,10 @@ FRAME_STYLE = f"""
 window.{WINDOW_STYLE_CLASS}.{SHADOW_FRAME_CLASS} decoration {{
   border-radius: {CORNER_RADIUS_PX}px;
   margin: 12px;
-  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.35), 0 10px 32px rgba(0, 0, 0, 0.55);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.2), 0 4px 16px rgba(0, 0, 0, 0.25);
 }}
 window.{WINDOW_STYLE_CLASS}.{SHADOW_FRAME_CLASS} decoration:backdrop {{
-  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.3), 0 8px 26px rgba(0, 0, 0, 0.4);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.16), 0 3px 12px rgba(0, 0, 0, 0.18);
 }}
 window.{WINDOW_STYLE_CLASS}.{SHADOW_FRAME_CLASS}.maximized decoration,
 window.{WINDOW_STYLE_CLASS}.{SHADOW_FRAME_CLASS}.fullscreen decoration,
