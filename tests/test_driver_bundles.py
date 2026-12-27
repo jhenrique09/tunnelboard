@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 import gzip
+import hashlib
 import io
 import json
 import subprocess
@@ -11,7 +12,13 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from tunnelboard.driver_bundles import build_driver_bundles, driver_source_hashes
+from tunnelboard.driver_bundles import (
+    archive_config_digests,
+    archive_manifest_digests,
+    build_driver_bundles,
+    driver_source_hashes,
+    write_portable_archive,
+)
 from tunnelboard.drivers import DIAGNOSTICS_IMAGE, DRIVERS_BY_KIND, BaseImage
 from tunnelboard.embedded_images import parse_catalogue
 from tunnelboard.errors import TunnelBoardError
@@ -113,6 +120,8 @@ class DriverBundlesTestCase(unittest.TestCase):
                     for index, reference in enumerate(references)
                 ]
                 documents = {"manifest.json": manifest}
+                if "--multi-image-archive" in command:
+                    documents.update({entry["Config"]: entry for entry in manifest})
                 if manifest_digest is not None:
                     documents["index.json"] = {
                         "schemaVersion": 2,
@@ -303,3 +312,70 @@ class DriverBundlesTestCase(unittest.TestCase):
                 "tunnelboard/diagnostics:1",
             ],
         )
+
+    def test_a_podman_archive_is_rewritten_for_every_engine(self):
+        references = ["tunnelboard/openvpn:1", "tunnelboard/fortinet:1"]
+        source, target = self.root / "podman.tar", self.root / "portable.tar"
+        files = {"base.tar": b"base layer", "a.json": b'{"os":"linux"}', "b.json": b"{}"}
+        files["manifest.json"] = json.dumps(
+            [
+                {
+                    "Config": config,
+                    "RepoTags": [f"localhost/{reference}"],
+                    "Layers": ["base.tar"],
+                }
+                for config, reference in zip(("a.json", "b.json"), references)
+            ]
+        ).encode()
+        with tarfile.open(source, "w") as bundle:
+            for name, content in files.items():
+                member = tarfile.TarInfo(name)
+                member.size = len(content)
+                bundle.addfile(member, io.BytesIO(content))
+
+        write_portable_archive(source, target, references)
+
+        with tarfile.open(target) as bundle:
+            names = bundle.getnames()
+            blobs = {name: bundle.extractfile(name).read() for name in names}
+        self.assertEqual(len(names), len(set(names)))
+        for name, content in blobs.items():
+            if name.startswith("blobs/"):
+                self.assertEqual(name, "blobs/sha256/" + hashlib.sha256(content).hexdigest())
+        images = json.loads(blobs["manifest.json"])
+        self.assertEqual([image["RepoTags"] for image in images], [[item] for item in references])
+        self.assertEqual({blobs[image["Layers"][0]] for image in images}, {b"base layer"})
+        configs = archive_config_digests(target, references)
+        manifests = archive_manifest_digests(target, references)
+        for reference, config in zip(references, ("a.json", "b.json")):
+            digest = "sha256:" + hashlib.sha256(files[config]).hexdigest()
+            self.assertEqual(configs[reference], digest)
+            manifest = json.loads(blobs[manifests[reference].replace("sha256:", "blobs/sha256/")])
+            self.assertEqual(manifest["config"]["digest"], digest)
+
+    def test_a_podman_release_names_the_manifest_and_configuration_ids(self):
+        podman = RuntimeAdapter("podman", "/opt/podman", "podman")
+        with patch(
+            "tunnelboard.driver_bundles.archive_config_digests",
+            side_effect=lambda _archive, references: {
+                reference: f"sha256:{index:x}" + "a" * 63
+                for index, reference in enumerate(references, 1)
+            },
+        ):
+            manifest_path, *_rest = self.build(runtime=podman)
+
+        for entry in parse_catalogue(json.loads(manifest_path.read_text())).values():
+            self.assertEqual(len(entry.accepted_image_ids), 2)
+
+    def test_an_incomplete_podman_archive_is_refused(self):
+        source = self.root / "podman.tar"
+        encoded = json.dumps([{"Config": "a.json", "RepoTags": ["localhost/x:1"], "Layers": []}]).encode()
+        with tarfile.open(source, "w") as bundle:
+            member = tarfile.TarInfo("manifest.json")
+            member.size = len(encoded)
+            bundle.addfile(member, io.BytesIO(encoded))
+        for reference in ("x:1", "tunnelboard/openvpn:1"):
+            with self.subTest(reference=reference), self.assertRaisesRegex(
+                TunnelBoardError, "archive is invalid"
+            ):
+                write_portable_archive(source, self.root / "out.tar", [reference])

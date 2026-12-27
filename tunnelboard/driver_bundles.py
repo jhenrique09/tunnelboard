@@ -12,6 +12,8 @@ once per driver.
 from __future__ import annotations
 
 import gzip
+import hashlib
+import io
 import json
 import os
 import re
@@ -48,6 +50,10 @@ from .runtime import RuntimeAdapter, resolve_runtime, runtime_command_timeout
 
 
 Runner = Callable[[Sequence[str]], subprocess.CompletedProcess[str]]
+OCI_CONFIG_TYPE = "application/vnd.oci.image.config.v1+json"
+OCI_INDEX_TYPE = "application/vnd.oci.image.index.v1+json"
+OCI_LAYER_TYPE = "application/vnd.oci.image.layer.v1.tar"
+OCI_MANIFEST_TYPE = "application/vnd.oci.image.manifest.v1+json"
 SOURCE_COMMIT_RE = re.compile(r"^[0-9a-f]{40,64}$")
 IGNORED_SOURCE_NAMES = {"__pycache__", ".DS_Store"}
 
@@ -215,6 +221,106 @@ def archive_manifest_digests(
     return digests
 
 
+def write_portable_archive(
+    source: Path, target: Path, references: Sequence[str]
+) -> None:
+    """Rewrite Podman's docker-archive the way Docker saves the same images.
+
+    Podman prefixes each name with `localhost/`, which Docker keeps, so the release's
+    names would not exist after `load`. It also writes no OCI index, so a
+    containerd-store engine derives a manifest digest the catalogue cannot know.
+    Layers and configurations are copied unchanged.
+    """
+    written: dict[str, dict[str, object]] = {}
+    with tarfile.open(source, "r:") as bundle, tarfile.open(target, "w:") as portable:
+
+        def add(name: str, content: bytes) -> None:
+            member = tarfile.TarInfo(name)
+            member.size = len(content)
+            portable.addfile(member, io.BytesIO(content))
+
+        def add_blob(media_type: str, content: bytes) -> dict[str, object]:
+            digest = hashlib.sha256(content).hexdigest()
+            add(f"blobs/sha256/{digest}", content)
+            return {
+                "mediaType": media_type,
+                "digest": f"sha256:{digest}",
+                "size": len(content),
+            }
+
+        def copy_blob(name: str, media_type: str) -> dict[str, object]:
+            if name not in written:
+                stream = bundle.extractfile(name)
+                if stream is None:
+                    raise TunnelBoardError("saved image archive is invalid")
+                digest = hashlib.file_digest(stream, "sha256").hexdigest()
+                size = stream.tell()
+                stream.seek(0)
+                member = tarfile.TarInfo(f"blobs/sha256/{digest}")
+                member.size = size
+                portable.addfile(member, stream)
+                written[name] = {
+                    "mediaType": media_type,
+                    "digest": f"sha256:{digest}",
+                    "size": size,
+                }
+            return written[name]
+
+        try:
+            stream = bundle.extractfile("manifest.json")
+            entries = json.loads(stream.read()) if stream is not None else None
+            images = []
+            index = []
+            for reference in references:
+                entry = next(
+                    item
+                    for item in entries
+                    if any(
+                        tag == reference or tag.endswith("/" + reference)
+                        for tag in item["RepoTags"]
+                    )
+                )
+                config = copy_blob(entry["Config"], OCI_CONFIG_TYPE)
+                layers = [copy_blob(layer, OCI_LAYER_TYPE) for layer in entry["Layers"]]
+                manifest = add_blob(
+                    OCI_MANIFEST_TYPE,
+                    json.dumps(
+                        {
+                            "schemaVersion": 2,
+                            "mediaType": OCI_MANIFEST_TYPE,
+                            "config": config,
+                            "layers": layers,
+                        }
+                    ).encode(),
+                )
+                manifest["annotations"] = {
+                    "io.containerd.image.name": f"docker.io/{reference}",
+                    "org.opencontainers.image.ref.name": reference.rpartition(":")[2],
+                }
+                index.append(manifest)
+                images.append(
+                    {
+                        "Config": _blob_path(config),
+                        "RepoTags": [reference],
+                        "Layers": [_blob_path(layer) for layer in layers],
+                    }
+                )
+        except (KeyError, StopIteration, TypeError, ValueError) as error:
+            raise TunnelBoardError("saved image archive is invalid") from error
+        add("oci-layout", b'{"imageLayoutVersion":"1.0.0"}')
+        add(
+            "index.json",
+            json.dumps(
+                {"schemaVersion": 2, "mediaType": OCI_INDEX_TYPE, "manifests": index}
+            ).encode(),
+        )
+        add("manifest.json", json.dumps(images).encode())
+
+
+def _blob_path(descriptor: dict[str, object]) -> str:
+    return "blobs/" + str(descriptor["digest"]).replace(":", "/")
+
+
 def build_driver_bundles(
     *,
     root: Path,
@@ -288,6 +394,10 @@ def build_driver_bundles(
             message = (saved.stderr or saved.stdout or "image save failed").strip()
             raise TunnelBoardError(message)
         references = [image["reference"] for image in images]
+        if selected_runtime.kind == "podman":
+            portable_archive = staging / "portable-images.tar"
+            write_portable_archive(raw_archive, portable_archive, references)
+            os.replace(portable_archive, raw_archive)
         configs = archive_config_digests(raw_archive, references)
         manifests = archive_manifest_digests(raw_archive, references)
         for image in images:
