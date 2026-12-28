@@ -314,11 +314,13 @@
       <footer>
         <button class="button secondary" disabled={busy} onclick={backToRoutes}>{t('route_back')}</button>
         {#if conflicts.length}
-          <button class="button danger" disabled={busy} onclick={() => save(true)}>
+          <button class="button danger" disabled={busy} aria-busy={busy} onclick={() => save(true)}>
+            {#if busy}<span class="button-spinner" aria-hidden="true"></span>{/if}
             {original ? t('route_transfer_save') : t('route_transfer')}
           </button>
         {:else}
-          <button class="button" disabled={busy || !normalized.length || Boolean(validation.error)} onclick={() => save(false)}>
+          <button class="button" disabled={busy || !normalized.length || Boolean(validation.error)} aria-busy={busy} onclick={() => save(false)}>
+            {#if busy}<span class="button-spinner" aria-hidden="true"></span>{/if}
             {original ? t('route_save_changes') : t('route_add')}
           </button>
         {/if}

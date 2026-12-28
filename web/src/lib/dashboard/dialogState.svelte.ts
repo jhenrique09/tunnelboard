@@ -57,6 +57,8 @@ export class DialogState {
   returnToRouteOverlaps = $state(false);
   routeReview = $state<RouteChangeReview | null>(null);
   routeReviewForce = $state(false);
+  /** The review dialog is open and its content is still being read. */
+  routeReviewLoading = $state(false);
   routingHistoryOpen = $state(false);
   vpnToRemove = $state<VpnSummary | null>(null);
   vpnToConfigure = $state<VpnSummary | null>(null);
@@ -88,6 +90,11 @@ export class DialogState {
     this.selectedVpn = vpn;
   }
 
+  closeRouteReview() {
+    this.routeReview = null;
+    this.routeReviewLoading = false;
+  }
+
   openRouteSyncReview(connection: string) {
     if (this.routeSyncConnection !== connection) this.routeSyncBusy = false;
     this.routeSyncConnection = connection;
@@ -108,6 +115,7 @@ export class DialogState {
       this.selectedVpn ||
         this.routeOverlapDialogOpen ||
         this.routeReview ||
+        this.routeReviewLoading ||
         this.routingHistoryOpen ||
         this.vpnToRemove ||
         this.vpnToConfigure ||

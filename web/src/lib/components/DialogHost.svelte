@@ -59,14 +59,14 @@
   );
 </script>
 
-{#if dialogs.routeReview}
+{#if dialogs.routeReview || dialogs.routeReviewLoading}
   <RouteChangeReviewDialog
     review={dialogs.routeReview}
     force={dialogs.routeReviewForce}
     busy={dashboard.connectionActionsBusy}
-    onclose={() => (dialogs.routeReview = null)}
+    onclose={() => dialogs.closeRouteReview()}
     onconfirm={() => handlers.applyReviewedRoutes(dialogs.routeReviewForce, dialogs.routeReview!)}
-    onhistory={() => { dialogs.routeReview = null; dialogs.routingHistoryOpen = true; }}
+    onhistory={() => { dialogs.closeRouteReview(); dialogs.routingHistoryOpen = true; }}
   />
 {/if}
 

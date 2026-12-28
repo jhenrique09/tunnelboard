@@ -801,6 +801,7 @@
   "route_review_no_semantic_changes": "As rotas salvas correspondem à última revisão ativada. A reaplicação pode corrigir divergências do provedor.",
   "route_review_added": "Rotas adicionadas",
   "route_review_removed": "Rotas removidas",
+  "route_review_loading": "Verificando as alterações de rotas e as conexões ativas…",
   "route_review_transfers": "Transferências de propriedade",
   "route_review_dns": "Alterações de DNS interno",
   "route_review_services": "Alterações de roteamento de serviços",

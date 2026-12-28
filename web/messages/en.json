@@ -801,6 +801,7 @@
   "route_review_no_semantic_changes": "The saved routes match the last activated revision. Reapplying can repair provider drift.",
   "route_review_added": "Routes added",
   "route_review_removed": "Routes removed",
+  "route_review_loading": "Checking the route changes and active connections…",
   "route_review_transfers": "Ownership transfers",
   "route_review_dns": "Internal DNS changes",
   "route_review_services": "Service routing changes",

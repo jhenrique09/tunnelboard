@@ -119,10 +119,13 @@ class RouteChangeReviewService:
         credential_store: CredentialStore,
         provider_info: Callable[[], dict[str, Any]],
         route_status: Callable[[], dict[str, Any]],
+        displayed_connections: Callable[[tuple[Client, ...]], tuple[str, ...]] | None = None,
     ) -> None:
         self.repository = repository
         self.history = history
         self.active_connections = active_connections
+        # What the review shows may come from a quicker check; applying never does.
+        self.displayed_connections = displayed_connections or active_connections
         self.credential_store = credential_store
         self.provider_info = provider_info
         self.route_status = route_status
@@ -138,7 +141,7 @@ class RouteChangeReviewService:
             activated = self.history.last_activated()
             settings = load_settings(self.repository.path)
             recent, _total = self.history.list(limit=history_limit)
-        active = self.active_connections(settings.clients)
+        active = self.displayed_connections(settings.clients)
         interruptions = [self._interruption(client, settings.clients) for client in active]
         provider = self.provider_info()
         status = self.route_status()

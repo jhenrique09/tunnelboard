@@ -21,6 +21,8 @@ import type { StatusSync } from './statusSync.svelte.ts';
  * host runs after the operator confirms it here.
  */
 export class RoutingController {
+  private reviewRequest = 0;
+
   constructor(
     private readonly dashboard: DashboardState,
     private readonly statusSync: StatusSync,
@@ -60,11 +62,22 @@ export class RoutingController {
   }
 
   async applyRoutes(force = false) {
+    if (this.dialogs.routeReviewLoading) return;
     this.dashboard.clearFailure();
+    // Reading the review asks the container engine, which can take seconds: the
+    // dialog opens first, and closing it meanwhile discards the answer.
+    this.dialogs.routeReviewForce = force;
+    this.dialogs.routeReviewLoading = true;
+    const request = ++this.reviewRequest;
+    const abandoned = () => request !== this.reviewRequest || !this.dialogs.routeReviewLoading;
     try {
-      this.dialogs.routeReview = await this.client.routeChangeReview();
-      this.dialogs.routeReviewForce = force;
+      const review = await this.client.routeChangeReview();
+      if (abandoned()) return;
+      this.dialogs.routeReview = review;
+      this.dialogs.routeReviewLoading = false;
     } catch (reason) {
+      if (abandoned()) return;
+      this.dialogs.routeReviewLoading = false;
       this.dashboard.reportFailure(t('page_route_activation_failed'), userFacingError(reason, t('route_review_load_failed')));
     }
   }

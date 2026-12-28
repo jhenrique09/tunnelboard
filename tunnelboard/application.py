@@ -506,6 +506,9 @@ class TunnelBoardApplication:
             active_connections=lambda clients: self._running_names(
                 load_settings(self.config_path), clients
             ),
+            displayed_connections=lambda clients: self._displayed_running_names(
+                load_settings(self.config_path), clients
+            ),
             credential_store=self.credential_store,
             provider_info=self.host_tun_provider_info,
             route_status=lambda: self.route_apply.status(self.config_path).to_dict(),
@@ -1707,6 +1710,15 @@ class TunnelBoardApplication:
             for client in selected
             if self.containers.is_running(settings, client)
         )
+
+    def _displayed_running_names(
+        self, settings: Settings, clients: Sequence[Client]
+    ) -> tuple[str, ...]:
+        """Running connections to show in a review; applying checks them again."""
+        observed = getattr(self.containers, "observed_running_names", None)
+        if callable(observed):
+            return tuple(observed(settings, clients))
+        return self._running_names(settings, clients)
 
     def _current_route_revision(self) -> str:
         try:

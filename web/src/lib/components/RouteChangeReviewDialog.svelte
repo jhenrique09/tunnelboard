@@ -8,7 +8,8 @@
   import { dialogEscape, dialogFocus } from '#lib/dialogFocus.ts';
 
   let { review, force, busy = false, onclose, onconfirm, onhistory }: {
-    review: RouteChangeReview;
+    /** Null while the review is still being read. */
+    review: RouteChangeReview | null;
     force: boolean;
     busy?: boolean;
     onclose: () => void;
@@ -16,8 +17,8 @@
     onhistory: () => void;
   } = $props();
   let interruptionsAcknowledged = $state(false);
-  const needsAcknowledgement = $derived(review.interruptions.length > 0);
-  const canConfirm = $derived(!busy && (!needsAcknowledgement || interruptionsAcknowledged));
+  const needsAcknowledgement = $derived((review?.interruptions.length ?? 0) > 0);
+  const canConfirm = $derived(!busy && review?.provider_ready === true && (!needsAcknowledgement || interruptionsAcknowledged));
 
   function routeLabel(route: RouteValue): string {
     return route.alias ? `${route.value} (${route.alias})` : route.value;
@@ -30,7 +31,10 @@
       <div><p class="eyebrow">{t('route_review_eyebrow')}</p><h2 id="route-review-title">{force ? t('route_review_reapply_title') : t('route_review_title')}</h2></div>
       <button class="icon-button" aria-label={t('confirmation_close')} disabled={busy} onclick={onclose}><X size={16} /></button>
     </header>
-    <div class="body">
+    <div class="body" aria-busy={!review}>
+      {#if !review}
+        <p class="loading" role="status"><span class="button-spinner" aria-hidden="true"></span>{t('route_review_loading')}</p>
+      {:else}
       {#if review.activated_revision_unknown}
         <p class="unknown" role="status">{t('route_review_previous_unknown')}</p>
       {:else if review.changes.added.length === 0 && review.changes.removed.length === 0 && review.changes.transfers.length === 0 && review.changes.internal_dns_changes.length === 0 && review.changes.service_changes.length === 0 && (review.changes.origin_changes ?? []).length === 0}
@@ -64,12 +68,13 @@
         </section>
       {/if}
       {#if !review.provider_ready}<p class="unknown" role="alert">{t('route_review_provider_not_ready')}</p>{/if}
+      {/if}
     </div>
     <footer>
       <button class="button secondary history" disabled={busy} onclick={onhistory}><RotateCcwClock size={15} /> {t('route_history_title')}</button>
       <span class="spacer"></span>
       <button class="button secondary" disabled={busy} onclick={onclose}>{t('common_cancel')}</button>
-      <button class="button" disabled={!canConfirm || !review.provider_ready} onclick={onconfirm}>{force ? t('page_reapply_action') : t('page_apply_action')}</button>
+      <button class="button" disabled={!canConfirm} onclick={onconfirm}>{force ? t('page_reapply_action') : t('page_apply_action')}</button>
     </footer>
   </div>
 </div>
@@ -85,6 +90,7 @@
   h3 { font-size: 0.9rem; }
   ul { margin: 0.55rem 0 0; padding-left: 1.25rem; color: var(--ink2); font-size: 0.84rem; line-height: 1.55; }
   .unknown { padding: 0.75rem; border-radius: 9px; color: var(--ink2); background: var(--sunk); }
+  .loading { display: flex; align-items: center; gap: 0.6rem; padding: 0.75rem 0; color: var(--ink2); font-size: 0.88rem; }
   .interruptions { border-color: color-mix(in srgb, var(--warn) 40%, var(--line)) !important; }
   label { display: flex; align-items: flex-start; gap: 0.55rem; margin-top: 0.75rem; color: var(--ink2); font-size: 0.84rem; }
   label input { width: 1rem; min-height: 1rem; margin-top: 0.1rem; }
