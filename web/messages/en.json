@@ -818,6 +818,8 @@
   "route_history_description": "Choose a saved revision and review exactly what restoring it would change.",
   "route_history_loading": "Loading route history…",
   "route_history_empty": "No saved routing revisions are available yet.",
+  "error_runtime_rootless_machine": "{driver} does not work with Podman in rootless mode. In a terminal, run “podman machine stop”, “podman machine set --rootful” and “podman machine start”, then start your connections again.",
+  "error_runtime_rootless": "{driver} does not work with a rootless container engine. Use Docker or Podman running as root, then start the connection again.",
   "route_history_revisions_label": "Saved routing revisions",
   "route_history_route_count": "Routes: {count}",
   "route_history_load_failed": "Could not load route history.",

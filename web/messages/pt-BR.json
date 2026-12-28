@@ -818,6 +818,8 @@
   "route_history_description": "Escolha uma revisão salva e confira exatamente o que a restauração alterará.",
   "route_history_loading": "Carregando histórico de rotas…",
   "route_history_empty": "Ainda não há revisões de roteamento salvas.",
+  "error_runtime_rootless_machine": "{driver} não funciona com o Podman no modo rootless. Em um terminal, execute “podman machine stop”, “podman machine set --rootful” e “podman machine start” e inicie suas conexões novamente.",
+  "error_runtime_rootless": "{driver} não funciona com um motor de contêineres no modo rootless. Use o Docker ou o Podman executado como root e inicie a conexão novamente.",
   "route_history_revisions_label": "Revisões de roteamento salvas",
   "route_history_route_count": "Rotas: {count}",
   "route_history_load_failed": "Não foi possível carregar o histórico de rotas.",

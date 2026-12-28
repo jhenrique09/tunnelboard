@@ -124,6 +124,8 @@ const structuredMessages: Record<string, MessageId> = {
   'error.invalid_csrf': 'error_invalid_csrf',
   'error.route_conflict': 'error_route_conflict',
   'error.route_review_stale': 'error_route_review_stale',
+  'error.runtime_rootless_machine': 'error_runtime_rootless_machine',
+  'error.runtime_rootless': 'error_runtime_rootless',
   'error.route_restore_connection_unavailable': 'error_route_restore_connection_unavailable',
   'error.route_sync_stale': 'error_route_sync_stale',
   'error.route_sync_rejected': 'error_route_sync_rejected',

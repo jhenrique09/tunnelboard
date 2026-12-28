@@ -5,6 +5,7 @@ import json
 import subprocess
 import tempfile
 import unittest
+from dataclasses import replace
 from datetime import timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch
@@ -191,6 +192,62 @@ class ContainerServiceTestCase(unittest.TestCase):
             self.assertEqual(
                 runner.calls[-1][-3:], ["up", "--detach", "--remove-orphans"]
             )
+
+    def test_a_rootless_runtime_is_refused_only_for_a_driver_with_device_rules(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            settings, client = self.make_settings(temporary)
+            record_trusted_image(Path(temporary), client.driver)
+            record_trusted_image(Path(temporary), "fortinet")
+            gateway = replace(
+                client,
+                driver="fortinet",
+                config=None,
+                driver_options={"gateway": "vpn.example.com"},
+            )
+            for remote, code in (
+                (True, "error.runtime_rootless_machine"),
+                (False, "error.runtime_rootless"),
+            ):
+                runtime = RuntimeAdapter(
+                    "podman", "podman", "podman", rootless=True, remote=remote
+                )
+                runner = RecordingRunner()
+                service = ContainerService(runner, lambda _preference: runtime)
+                for action in (service.start, service.restart):
+                    with self.assertRaises(TunnelBoardError) as raised:
+                        action(settings, gateway)
+                    self.assertEqual(raised.exception.operator_message.code, code)
+                self.assertFalse(any("up" in call for call in runner.calls))
+                service.start(settings, client)
+                self.assertTrue(any("up" in call for call in runner.calls))
+
+    def test_the_displayed_running_names_reuse_the_detected_runtime(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            settings, client = self.make_settings(temporary)
+            resolved = []
+            runtime = RuntimeAdapter("docker", "docker", "docker-engine")
+
+            def resolver(preference):
+                resolved.append(preference)
+                return runtime
+
+            service = ContainerService(RecordingRunner(), resolver)
+            with patch(
+                "tunnelboard.containers.parse_batch_inspection",
+                return_value=SimpleNamespace(
+                    failed=False,
+                    containers={
+                        "tunnelboard-alpha": SimpleNamespace(state={"Running": True})
+                    },
+                ),
+            ):
+                for _ in range(3):
+                    self.assertEqual(
+                        service.observed_running_names(settings, (client,)), ("alpha",)
+                    )
+                self.assertEqual(len(resolved), 1)
+                service.running_names(settings)
+                self.assertEqual(len(resolved), 2)
 
     def test_start_refuses_a_driver_built_on_another_base(self):
         with tempfile.TemporaryDirectory() as temporary:

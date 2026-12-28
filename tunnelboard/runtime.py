@@ -244,6 +244,10 @@ class RuntimeAdapter:
     client_version: str | None = None
     server_version: str | None = None
     compose_version: str | None = None
+    # Containers run in a user namespace, which cannot be granted device rules.
+    rootless: bool = False
+    # The runtime runs in a virtual machine this host manages (`podman machine`).
+    remote: bool = False
 
     def compose_command(self, project: str, compose_file: Path) -> list[str]:
         return [
@@ -608,6 +612,7 @@ def inspect_podman(executable: str, runner: Runner = default_runner) -> RuntimeA
     if compose.returncode != 0:
         raise _compose_probe_error(compose, "Podman Compose provider is unavailable")
     host = info.get("host", {}) if isinstance(info, dict) else {}
+    security = host.get("security") if isinstance(host, dict) else None
     if _podman_socket_missing(host, compose.stdout or ""):
         raise PodmanSocketError()
     client = version_data.get("Client", {}) if isinstance(version_data, dict) else {}
@@ -628,6 +633,8 @@ def inspect_podman(executable: str, runner: Runner = default_runner) -> RuntimeA
             else str(fallback_version) if fallback_version else None
         ),
         compose_version=_command_version(compose),
+        rootless=isinstance(security, dict) and security.get("rootless") is True,
+        remote=isinstance(host, dict) and host.get("serviceIsRemote") is True,
     )
 
 

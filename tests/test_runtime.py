@@ -207,6 +207,21 @@ class RuntimeAdapterTestCase(unittest.TestCase):
         self.assertEqual(document["remediation_code"], "prerequisite.runtime.podman_socket")
         self.assertIn("podman.socket", document["remediation_fallback"])
 
+    def test_podman_reports_a_rootless_machine(self):
+        for rootless in (True, False):
+            info = {"host": {"serviceIsRemote": True, "security": {"rootless": rootless}}}
+            runner = FakeRunner(
+                {
+                    ("info", "--format", "json"): response([], json.dumps(info)),
+                    ("version", "--format", "json"): response(
+                        [], json.dumps({"Version": "5.8.11"})
+                    ),
+                    ("compose", "version"): response([], "Docker Compose version v5\n"),
+                }
+            )
+            adapter = inspect_podman("podman", runner)
+            self.assertEqual((adapter.rootless, adapter.remote), (rootless, True))
+
     def _podman_without_compose(self, returncode, system):
         runner = FakeRunner(
             {

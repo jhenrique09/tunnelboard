@@ -329,6 +329,8 @@
   "callback.failed.title": "Não foi possível concluir o acesso",
   "callback.failed.body": "Volte ao TunnelBoard e tente novamente.",
   "error.route_review_stale": "As rotas salvas ou as conexões ativas mudaram. Revise as alterações atualizadas antes de aplicar.",
+  "error.runtime_rootless_machine": "{driver} não funciona com o Podman no modo rootless. Em um terminal, execute “podman machine stop”, “podman machine set --rootful” e “podman machine start” e inicie suas conexões novamente.",
+  "error.runtime_rootless": "{driver} não funciona com um motor de contêineres no modo rootless. Use o Docker ou o Podman executado como root e inicie a conexão novamente.",
   "error.route_restore_connection_unavailable": "Esta revisão não pode ser restaurada porque inclui conexões removidas, renomeadas ou desativadas. Selecione outra revisão. Suas rotas atuais não foram alteradas.",
   "operation.group.start": "Iniciando conexão {position} de {total}",
   "operation.group.stop": "Parando conexão {position} de {total}",

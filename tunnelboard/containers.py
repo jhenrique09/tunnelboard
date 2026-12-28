@@ -458,6 +458,7 @@ class ContainerService:
         if driver.image_path is None:  # pragma: no cover - all drivers build one
             return
         runtime = self.runtime_resolver(settings.container_runtime)
+        self._require_device_access(runtime, client)
         trust = verify(
             driver.kind,
             local_image_reference(driver.kind),
@@ -467,6 +468,26 @@ class ContainerService:
         )
         if not trust.trusted:
             raise TunnelBoardError(trust.reason or "the driver image could not be verified")
+
+    @staticmethod
+    def _require_device_access(runtime: RuntimeAdapter, client: Client) -> None:
+        """Refuse a driver whose device rules a rootless runtime cannot grant.
+
+        The runtime refuses the container itself, with an error that names neither
+        the connection type nor what the operator can change.
+        """
+        if not (runtime.rootless and client.descriptor.device_cgroup_rules):
+            return
+        raise TunnelBoardError(
+            f"{client.descriptor.label} needs device access that rootless "
+            f"{runtime.kind.title()} cannot grant",
+            operator_message=Message(
+                "error.runtime_rootless_machine"
+                if runtime.remote
+                else "error.runtime_rootless",
+                {"driver": client.descriptor.label},
+            ),
+        )
 
     def _reset_resolver_unless_running(self, settings: Settings, client: Client) -> None:
         try:
