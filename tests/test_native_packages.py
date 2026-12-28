@@ -276,6 +276,16 @@ class NativePackageMetadataTestCase(unittest.TestCase):
         actions = {
             action.get("Id"): action for action in document.iter(f"{wix}CustomAction")
         }
+        # Builds that share a version replace each other, and a replaced package
+        # keeps the operator's containers, images and routing service.
+        upgrade = next(document.iter(f"{wix}MajorUpgrade"))
+        self.assertEqual(upgrade.get("AllowSameVersionUpgrades"), "yes")
+        cleanups = {
+            custom.get("Action"): custom.get("Condition")
+            for custom in document.iter(f"{wix}Custom")
+        }
+        for name in ("CleanupTunnelBoardRuntime", "CleanupTunnelBoardRoutingService"):
+            self.assertIn("NOT UPGRADINGPRODUCTCODE", cleanups[name])
         # Owner decision D13: runtime cleanup never aborts the removal; the
         # routing service uninstall still does.
         self.assertEqual(actions["CleanupTunnelBoardRuntime"].get("Return"), "ignore")

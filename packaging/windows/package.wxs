@@ -7,7 +7,12 @@
       UpgradeCode="{3E305D25-995B-4E61-8368-F38A56AE2095}"
       Scope="perMachine">
     <SummaryInformation Description="TunnelBoard desktop application" />
+    <!-- Windows compares three version numbers only, so test builds and prereleases
+         of one version look the same to it. Without AllowSameVersionUpgrades they
+         install side by side, and Setup then uninstalls the previous one for real:
+         containers, images and the routing service go with it. -->
     <MajorUpgrade
+        AllowSameVersionUpgrades="yes"
         DowngradeErrorMessage="A newer TunnelBoard version is already installed."
         Schedule="afterInstallInitialize" />
     <MediaTemplate EmbedCab="yes" CompressionLevel="high" />

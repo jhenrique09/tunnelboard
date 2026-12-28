@@ -717,7 +717,8 @@ uninstall hook.
 Container cleanup during package removal is best effort on every platform: a stopped
 container runtime or an invalid `clients.json` is reported, and removal continues.
 The routing service's own directories (its executables, state and logs) are removed
-once empty. Two limits apply to the per-user cleanup:
+once empty. Installing another Windows build over an existing one, including a build
+of the same version, replaces it without this cleanup. Two limits apply to the per-user cleanup:
 
 - Linux package removal looks for each user's configuration only under
   `~/.local/share/tunnelboard`. A configuration kept under a custom
