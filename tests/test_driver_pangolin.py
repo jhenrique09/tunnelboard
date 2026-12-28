@@ -118,7 +118,7 @@ class LoginTest(unittest.TestCase):
             "drivers/plugins/pangolin/src/tunnelboard_tunnel_pangolin/driver.py"
         ).read_text(encoding="utf-8")
         self.assertIn('"--override-dns=false"', source)
-        self.assertIn('f"--netstack-dns={BOOTSTRAP_DNS}"', source)
+        self.assertIn('f"--netstack-dns={self.context.runtime_resolver}"', source)
 
     def test_the_cli_receives_only_a_reviewed_environment(self):
         stray = {
@@ -167,15 +167,16 @@ class LoginTest(unittest.TestCase):
 
 
 class BootstrapTest(unittest.IsolatedAsyncioTestCase):
-    async def test_prepare_requests_only_the_embedded_bootstrap_resolver(self):
-        driver = plugin()
+    async def test_prepare_requests_only_the_runtime_resolver(self):
+        for resolver in ("127.0.0.11", "192.0.2.1"):
+            driver = plugin()
+            driver.context.runtime_resolver = resolver
+            with self.subTest(resolver=resolver), tempfile.TemporaryDirectory() as directory, patch(
+                "tunnelboard_tunnel_pangolin.driver.HOME", Path(directory) / "pangolin-home"
+            ):
+                await driver.prepare()
 
-        with tempfile.TemporaryDirectory() as directory, patch(
-            "tunnelboard_tunnel_pangolin.driver.HOME", Path(directory) / "pangolin-home"
-        ):
-            await driver.prepare()
-
-        self.assertEqual(driver.context.pre_tunnel_dns, ["127.0.0.11"])
+                self.assertEqual(driver.context.pre_tunnel_dns, [resolver])
 
     async def test_viper_lowercase_account_keys_are_normalized(self):
         with tempfile.TemporaryDirectory() as directory:

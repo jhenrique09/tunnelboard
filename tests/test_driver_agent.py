@@ -18,11 +18,12 @@ import ipaddress
 import json
 import os
 import socket
+import struct
 import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 import tunnelboard  # noqa: F401  installs the contract source path in a bare checkout
 
@@ -83,6 +84,7 @@ from tunnelboard_tunnel_agent.dns_hook import (  # noqa: E402
     pushed_dns,
     reset_resolver,
     restore,
+    runtime_resolver,
 )
 from tunnelboard_tunnel_agent.supervise import SupervisedProcess  # noqa: E402
 from tunnelboard_tunnel_contract import (  # noqa: E402
@@ -170,6 +172,57 @@ class DnsHookTest(unittest.TestCase):
                 resolv_conf.read_text(encoding="utf-8"), DEFAULT_RESOLV_CONF
             )
             self.assertFalse(backup.exists())
+
+    def test_reset_writes_the_resolver_the_runtime_really_has(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            resolv_conf = root / "resolv.conf"
+
+            self.assertTrue(
+                reset_resolver(
+                    server="192.0.2.1",
+                    resolv_conf=resolv_conf,
+                    backup=root / "runtime/resolv.conf.original",
+                )
+            )
+
+            content = resolv_conf.read_text(encoding="utf-8")
+            self.assertIn("nameserver 192.0.2.1\n", content)
+            self.assertNotIn("127.0.0.11", content)
+
+    def _runtime_resolver(self, connection, routes: str) -> str:
+        with tempfile.TemporaryDirectory() as temporary:
+            proc_route = Path(temporary) / "route"
+            proc_route.write_text(routes, encoding="ascii")
+            with patch(
+                "tunnelboard_tunnel_agent.dns_hook.socket.create_connection",
+                side_effect=connection,
+            ):
+                return runtime_resolver(proc_route=proc_route)
+
+    def test_a_refused_embedded_resolver_selects_the_network_gateway(self):
+        # Podman: nothing listens on 127.0.0.11, and the gateway serves DNS.
+        gateway = struct.unpack("=I", socket.inet_aton("192.0.2.1"))[0]
+        header = "Iface\tDestination\tGateway\tFlags\tRefCnt\tUse\tMetric\tMask\n"
+        onlink = "eth0\t000200C0\t00000000\t0001\t0\t0\t0\t00FFFFFF\n"
+        default = f"eth0\t00000000\t{gateway:08X}\t0003\t0\t0\t100\t00000000\n"
+        self.assertEqual(
+            self._runtime_resolver(ConnectionRefusedError, header + onlink + default),
+            "192.0.2.1",
+        )
+        for routes in (header + onlink, header + "truncated\n", ""):
+            with self.subTest(routes=routes):
+                self.assertEqual(
+                    self._runtime_resolver(ConnectionRefusedError, routes), "127.0.0.11"
+                )
+
+    def test_the_embedded_resolver_is_kept_unless_it_refuses(self):
+        default = "header\neth0\t00000000\t010200C0\t0003\t0\t0\t0\t00000000\n"
+        for connection in ([MagicMock()], TimeoutError, OSError("unreachable")):
+            with self.subTest(connection=connection):
+                self.assertEqual(
+                    self._runtime_resolver(connection, default), "127.0.0.11"
+                )
 
     def test_reset_reports_a_resolver_it_cannot_write(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -533,6 +586,18 @@ class FirewallTransitionTest(unittest.IsolatedAsyncioTestCase):
         await firewall.apply(FirewallPolicy(pre_tunnel_dns=("192.0.2.53",)))
         await firewall.allow_tunnel("tun0")
         self.assertNotIn("192.0.2.53", firewall.transactions[-1])
+        await firewall.replace_endpoints((Endpoint("203.0.113.10", 443),))
+        self.assertNotIn("192.0.2.53", firewall.transactions[-1])
+
+    async def test_revoking_reopens_the_pre_tunnel_dns_hole_for_a_reconnect(self):
+        # A resolver outside the loopback interface is unreachable without it, so
+        # a reconnect could not resolve its gateway again.
+        firewall = RecordingFirewall()
+        await firewall.apply(FirewallPolicy(pre_tunnel_dns=("192.0.2.53",)))
+        await firewall.allow_tunnel("tun0")
+        await firewall.revoke_tunnel()
+        self.assertIn("ip daddr 192.0.2.53 udp dport 53", firewall.transactions[-1])
+        self.assertNotIn("oifname", firewall.transactions[-1])
 
     async def test_revoking_narrows_back_and_removes_the_tunnel_rule(self):
         firewall = RecordingFirewall()
@@ -2239,7 +2304,7 @@ class _FakeStdin:
 
 
 class ServeEntrypointTest(unittest.IsolatedAsyncioTestCase):
-    async def test_the_container_entrypoint_resets_the_real_resolver(self):
+    async def test_the_container_entrypoint_resets_to_the_detected_resolver(self):
         from tunnelboard_tunnel_agent import cli
         from tunnelboard_tunnel_agent.dns_hook import reset_resolver as real_reset
 
@@ -2252,10 +2317,14 @@ class ServeEntrypointTest(unittest.IsolatedAsyncioTestCase):
         with (
             patch.object(cli, "load_config", return_value=driver_config()),
             patch.object(cli, "resolve", return_value=FakePlugin),
+            patch.object(cli, "runtime_resolver", return_value="192.0.2.1"),
             patch.object(cli, "DriverAgent", return_value=agent) as constructor,
         ):
             self.assertEqual(await cli.serve(Path("driver.json")), 0)
-        self.assertIs(constructor.call_args.kwargs["resolver_reset"], real_reset)
+        arguments = constructor.call_args.kwargs
+        self.assertIs(arguments["resolver_reset"].func, real_reset)
+        self.assertEqual(arguments["resolver_reset"].keywords, {"server": "192.0.2.1"})
+        self.assertEqual(arguments["runtime_resolver"], "192.0.2.1")
 
 
 class HealthCommandTest(unittest.TestCase):

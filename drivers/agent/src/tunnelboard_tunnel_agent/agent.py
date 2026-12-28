@@ -39,6 +39,7 @@ from tunnelboard_tunnel_contract import (
 )
 
 from .control import ControlServer
+from .dns_hook import EMBEDDED_RESOLVER
 from .firewall import Firewall, FirewallError, FirewallPolicy
 from .offered_routes import OfferedRouteMonitor
 from .plugin import (
@@ -127,6 +128,7 @@ class DriverAgent:
         log_sink: Callable[[str], None] | None = None,
         offered_routes: OfferedRouteMonitor | None = None,
         resolver_reset: Callable[[], bool] | None = None,
+        runtime_resolver: str = EMBEDDED_RESOLVER,
     ) -> None:
         self.config = config
         self._sink = log_sink or _print_line
@@ -135,7 +137,10 @@ class DriverAgent:
         # rewrites the resolver of the machine it runs on.
         self._reset_resolver: Callable[[], bool] = resolver_reset or (lambda: True)
         self.context = PluginContext(
-            config=config, log=self._log, reset_resolver=self._reset_container_resolver
+            config=config,
+            log=self._log,
+            runtime_resolver=runtime_resolver,
+            reset_resolver=self._reset_container_resolver,
         )
         self.plugin = plugin_class(self.context)
         self.firewall = firewall or Firewall()

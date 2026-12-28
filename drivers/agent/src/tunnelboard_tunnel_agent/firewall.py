@@ -18,7 +18,7 @@ from __future__ import annotations
 import asyncio
 import ipaddress
 import shutil
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Sequence
 
 from tunnelboard_tunnel_contract import CONTAINER_SOCKS_PORT, Endpoint
@@ -42,7 +42,8 @@ class FirewallPolicy:
     tunnel_interface: str | None = None
     proxy_port: int = CONTAINER_SOCKS_PORT
     # Set only when a vendor must resolve a server-issued transport hostname
-    # before its tunnel exists. It is a hole, so it is narrow and visible here.
+    # before its tunnel exists. It is a hole, so it is narrow, visible here, and
+    # rendered only while no tunnel interface is allowed.
     pre_tunnel_dns: tuple[str, ...] = ()
     # Extra loopback-published inbound ports, such as a vendor client's own SAML
     # callback listener. Inbound only; it never widens what may leave.
@@ -81,7 +82,7 @@ def render(policy: FirewallPolicy) -> str:
             f"    {family} daddr {endpoint.address} {endpoint.protocol} "
             f"dport {endpoint.port} accept"
         )
-    for server in policy.pre_tunnel_dns:
+    for server in () if policy.tunnel_interface else policy.pre_tunnel_dns:
         address = ipaddress.ip_address(server)
         family = "ip" if address.version == 4 else "ip6"
         if address.is_loopback:
@@ -144,15 +145,9 @@ class Firewall:
         """Widen the policy to exactly one tunnel interface, once it exists."""
         if self._policy is None:
             raise FirewallError("the base policy must be installed before the tunnel")
-        await self.apply(
-            FirewallPolicy(
-                endpoints=self._policy.endpoints,
-                tunnel_interface=interface,
-                proxy_port=self._policy.proxy_port,
-                pre_tunnel_dns=(),
-                extra_inbound_ports=self._policy.extra_inbound_ports,
-            )
-        )
+        # The policy still records the pre-tunnel DNS servers, so revoking the
+        # tunnel reopens them for the reconnect that has to resolve names again.
+        await self.apply(replace(self._policy, tunnel_interface=interface))
 
     async def replace_endpoints(self, endpoints: Sequence[Endpoint]) -> None:
         """Atomically replace approved outer transport endpoints."""
@@ -174,15 +169,7 @@ class Firewall:
         """Narrow back to the pre-tunnel policy after the tunnel is gone."""
         if self._policy is None:
             return
-        await self.apply(
-            FirewallPolicy(
-                endpoints=self._policy.endpoints,
-                tunnel_interface=None,
-                proxy_port=self._policy.proxy_port,
-                pre_tunnel_dns=self._policy.pre_tunnel_dns,
-                extra_inbound_ports=self._policy.extra_inbound_ports,
-            )
-        )
+        await self.apply(replace(self._policy, tunnel_interface=None))
 
     async def active(self) -> bool:
         """Verify the policy is really loaded, rather than trusting our own state.

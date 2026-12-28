@@ -9,14 +9,24 @@ import contextlib
 import ipaddress
 import os
 import shlex
+import socket
+import struct
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 
 RESOLV_CONF = Path("/etc/resolv.conf")
 BACKUP = Path("/run/tunnelboard/resolv.conf.original")
+PROC_ROUTE = Path("/proc/net/route")
+# Docker's embedded resolver. Podman has none: its DNS server listens on the
+# gateway address of the container network instead.
+EMBEDDED_RESOLVER = "127.0.0.11"
+RESOLVER_PROBE_TIMEOUT = 1.0
+RTF_GATEWAY = 0x2
 # Exactly what the host generates for this file (`DEFAULT_CONTAINER_RESOLV_CONF` in
-# the host application): the runtime's embedded resolver. The file is a writable
+# the host application): Docker's embedded resolver. The host cannot know the
+# network's gateway before Compose creates it, so the agent replaces the address
+# with the one `runtime_resolver` finds. The file is a writable
 # bind mount that outlives the container, while the backup above lives on tmpfs and
 # does not, so after an unclean stop this is the only known-good content.
 DEFAULT_RESOLV_CONF = (
@@ -24,6 +34,52 @@ DEFAULT_RESOLV_CONF = (
     "nameserver 127.0.0.11\n"
     "options ndots:0\n"
 )
+
+
+def _embedded_resolver_refuses() -> bool:
+    """Whether nothing listens on Docker's embedded resolver address."""
+    try:
+        with socket.create_connection(
+            (EMBEDDED_RESOLVER, 53), RESOLVER_PROBE_TIMEOUT
+        ):
+            return False
+    except ConnectionRefusedError:
+        return True
+    except OSError:
+        return False
+
+
+def _default_gateway(proc_route: Path) -> str | None:
+    """The IPv4 default gateway from the kernel's routing table, if there is one."""
+    try:
+        lines = proc_route.read_text(encoding="ascii").splitlines()[1:]
+    except (OSError, UnicodeDecodeError):
+        return None
+    for line in lines:
+        fields = line.split()
+        if len(fields) < 8 or fields[1] != "00000000" or fields[7] != "00000000":
+            continue
+        try:
+            if not int(fields[3], 16) & RTF_GATEWAY:
+                continue
+            # The kernel prints the address as a native-endian integer.
+            return socket.inet_ntoa(struct.pack("=I", int(fields[2], 16)))
+        except (ValueError, struct.error):
+            continue
+    return None
+
+
+def runtime_resolver(*, proc_route: Path = PROC_ROUTE) -> str:
+    """The container runtime's own DNS server, as a literal address.
+
+    The generated resolver file is mounted over the one the runtime wrote, so the
+    address cannot be read from there. Only an explicit refusal rules Docker's
+    embedded resolver out; anything less certain keeps it. Call this before the
+    kill switch is installed and before a tunnel can replace the default route.
+    """
+    if not _embedded_resolver_refuses():
+        return EMBEDDED_RESOLVER
+    return _default_gateway(proc_route) or EMBEDDED_RESOLVER
 
 
 def pushed_dns(environment: Mapping[str, str]) -> tuple[str, ...]:
@@ -78,7 +134,7 @@ def activate(
 
 
 def restore(*, resolv_conf: Path = RESOLV_CONF, backup: Path = BACKUP) -> bool:
-    """Restore Docker's resolver after the tunnel goes down, when still mounted.
+    """Restore the runtime's resolver after the tunnel goes down, when still mounted.
 
     A container runtime may transiently remove its ``/etc/resolv.conf`` bind while
     OpenVPN is tearing an interface down. Resolver cleanup must not turn an
@@ -98,9 +154,12 @@ def restore(*, resolv_conf: Path = RESOLV_CONF, backup: Path = BACKUP) -> bool:
 
 
 def reset_resolver(
-    *, resolv_conf: Path = RESOLV_CONF, backup: Path = BACKUP
+    *,
+    server: str = EMBEDDED_RESOLVER,
+    resolv_conf: Path = RESOLV_CONF,
+    backup: Path = BACKUP,
 ) -> bool:
-    """Write the host's default resolver, whatever an earlier tunnel left there.
+    """Write the runtime's resolver, whatever an earlier tunnel left there.
 
     Called before a vendor client starts or is relaunched after it died. A client
     that was killed never ran its own restore, so the file can still name tunnel
@@ -108,7 +167,9 @@ def reset_resolver(
     provider resolved by name would then fail before the tunnel exists.
     """
     try:
-        resolv_conf.write_text(DEFAULT_RESOLV_CONF, encoding="utf-8")
+        resolv_conf.write_text(
+            DEFAULT_RESOLV_CONF.replace(EMBEDDED_RESOLVER, server), encoding="utf-8"
+        )
     except OSError:
         return False
     with contextlib.suppress(OSError):

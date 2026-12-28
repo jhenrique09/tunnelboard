@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import contextlib
+import functools
 import json
 import signal
 import sys
@@ -41,7 +42,7 @@ from tunnelboard_tunnel_contract import (
 
 from .agent import DriverAgent
 from .control import ControlError, request
-from .dns_hook import reset_resolver
+from .dns_hook import reset_resolver, runtime_resolver
 from .registry import RegistryError, resolve, sole
 
 
@@ -158,7 +159,14 @@ async def serve(config_path: Path) -> int:
     raise_open_file_limit()
     config = load_config(config_path)
     plugin_class = resolve(config.kind)
-    agent = DriverAgent(config, plugin_class, resolver_reset=reset_resolver)
+    # Before the agent installs its policy, which would also block the probe.
+    resolver = runtime_resolver()
+    agent = DriverAgent(
+        config,
+        plugin_class,
+        resolver_reset=functools.partial(reset_resolver, server=resolver),
+        runtime_resolver=resolver,
+    )
     loop = asyncio.get_running_loop()
     for number in (signal.SIGTERM, signal.SIGINT):
         with contextlib.suppress(NotImplementedError):

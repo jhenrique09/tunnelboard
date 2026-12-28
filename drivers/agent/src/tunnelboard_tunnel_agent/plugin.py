@@ -30,6 +30,8 @@ from tunnelboard_tunnel_contract import (
     ValidationWarning,
 )
 
+from .dns_hook import EMBEDDED_RESOLVER
+
 
 CHALLENGE_ID_BYTES = 24
 MAX_PRE_TUNNEL_DNS_SERVERS = 8
@@ -97,7 +99,10 @@ class PluginContext:
     # A vendor that must resolve server-issued transport hostnames before its
     # tunnel exists may request narrowly scoped access to a literal DNS server.
     pre_tunnel_dns: list[str] = field(default_factory=list)
-    # Rewrites the container resolver to the host's default. A plugin calls it
+    # The container runtime's own DNS server: Docker's embedded resolver, or the
+    # network gateway on Podman. The agent supplies the detected address.
+    runtime_resolver: str = EMBEDDED_RESOLVER
+    # Rewrites the container resolver to the runtime's own. A plugin calls it
     # before it relaunches a vendor client that died, because that client never
     # restored the resolver it changed. The agent supplies the real one; a plugin
     # built without an agent, as in tests, gets a no-op.
