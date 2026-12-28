@@ -32,6 +32,7 @@ from .errors import TunnelBoardError
 from .localization import Message
 from .process import run
 from .images import (
+    COMPOSE_PROJECT_LABELS,
     DIAGNOSTICS_IMAGE_KIND,
     ContainerIdentity,
     accepted_image_ids,
@@ -506,15 +507,23 @@ class ContainerService:
         self._require_free_callback_ports(settings, client)
         self._reset_resolver_unless_running(settings, client)
         self.profile_preparer(settings, client)
-        self._compose_action(
-            settings, client, lambda runtime: runtime.compose_up_arguments()
-        )
+        self._compose_up(settings, client)
 
     def stop(self, settings: Settings, client: Client) -> None:
         self.invalidate_runtime_cache()
         self._invalidate_socks_probe(client)
         self.remove_diagnostic_containers(settings, client)
         self._compose_action(settings, client, ["stop"])
+        # Compose reports success for a container another Compose provider created,
+        # because it does not see it. The connection must not stay up behind that.
+        runtime = self.runtime_resolver(settings.container_runtime)
+        labels, running = self._container_ownership(runtime, client)
+        if running and self._owned_by_project(client, labels):
+            result = self.runner(runtime.stop_command(f"tunnelboard-{client.name}"))
+            if result.returncode != 0:
+                raise TunnelBoardError(
+                    (result.stderr or result.stdout or "container stop failed").strip()
+                )
 
     def restart(self, settings: Settings, client: Client) -> None:
         self.invalidate_runtime_cache()
@@ -526,11 +535,64 @@ class ContainerService:
         self.profile_preparer(settings, client)
         # Recreating the driver replaces the network namespace they joined.
         self.remove_diagnostic_containers(settings, client)
-        self._compose_action(
-            settings,
-            client,
-            lambda runtime: runtime.compose_up_arguments(recreate=True),
+        self._compose_up(settings, client, recreate=True)
+
+    def _container_ownership(
+        self, runtime: RuntimeAdapter, client: Client
+    ) -> tuple[object, bool]:
+        """The labels of this client's container and whether it runs."""
+        result = self._inspect_named(runtime, f"tunnelboard-{client.name}")
+        if result is None:
+            return None, False
+        state, _image, labels = parse_inspection(result.stdout)
+        return labels, state.get("Running") is True
+
+    @staticmethod
+    def _owned_by_project(client: Client, labels: object) -> bool:
+        """Whether Compose created the container for this connection's project.
+
+        The image is deliberately not compared: Compose itself replaces a container
+        of the project whatever image it was created from.
+        """
+        project = f"tunnelboard-{client.name}"
+        return isinstance(labels, dict) and any(
+            labels.get(label) == project for label in COMPOSE_PROJECT_LABELS
         )
+
+    def _compose_up(
+        self, settings: Settings, client: Client, *, recreate: bool = False
+    ) -> None:
+        """Run `compose up`, replacing a container another provider left behind.
+
+        Podman delegates Compose to whichever provider is installed. Docker Compose
+        does not recognise a container podman-compose created, tries to create it
+        again and fails on the name. A running container is replaced only when the
+        operator asked for it to be recreated.
+        """
+
+        def arguments(runtime: RuntimeAdapter) -> Sequence[str]:
+            return runtime.compose_up_arguments(recreate=recreate)
+
+        try:
+            self._compose_action(settings, client, arguments)
+            return
+        except TunnelBoardError as error:
+            name = f"tunnelboard-{client.name}"
+            conflict = re.search(
+                rf'container name "/?{re.escape(name)}" is already in use',
+                str(error),
+                re.IGNORECASE,
+            )
+            if conflict is None:
+                raise
+            runtime = self.runtime_resolver(settings.container_runtime)
+            labels, running = self._container_ownership(runtime, client)
+            if not self._owned_by_project(client, labels) or (running and not recreate):
+                raise
+            removed = self.runner(runtime.force_remove_command(name))
+            if removed.returncode != 0:
+                raise
+        self._compose_action(settings, client, arguments)
 
     def _compose_command(
         self,
@@ -955,8 +1017,12 @@ class ContainerService:
         result = self.runner(
             self._compose_command(settings, client, down)
         )
-        if result.returncode == 0:
+        if result.returncode == 0 and (
+            not identity.ours or self._inspect_named(runtime, name) is None
+        ):
             return
+        # Compose also succeeds without removing a container that another Compose
+        # provider created; that one is removed by name below.
         detail = (result.stderr or result.stdout or "container removal failed").strip()
         if identity.state == "missing":
             raise TunnelBoardError(detail)

@@ -296,6 +296,75 @@ class ContainerServiceTestCase(unittest.TestCase):
             starts = [call for call in runner.calls if "up" in call]
             self.assertTrue(all(call[-2:] == ["--pull", "never"] for call in starts))
 
+    NAME_CONFLICT = (
+        'Error response from daemon: container create: the container name '
+        '"tunnelboard-alpha" is already in use by 0123456789ab.'
+    )
+
+    def test_a_container_from_another_compose_provider_is_replaced(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            settings, client = self.make_settings(temporary)
+            record_trusted_image(Path(temporary), client.driver)
+            stopped = inspection({"Status": "exited", "Running": False})
+            conflict = subprocess.CompletedProcess([], 1, "", self.NAME_CONFLICT)
+            runtime = RuntimeAdapter("podman", "podman", "podman")
+            runner = RecordingRunner(
+                [
+                    subprocess.CompletedProcess([], 0, stopped, ""),
+                    conflict,
+                    subprocess.CompletedProcess([], 0, stopped, ""),
+                ]
+            )
+            ContainerService(runner, lambda _preference: runtime).start(settings, client)
+            self.assertEqual(
+                runner.calls[-2], ["podman", "rm", "--force", "tunnelboard-alpha"]
+            )
+            self.assertEqual(sum("up" in call for call in runner.calls), 2)
+
+    def test_a_name_conflict_never_replaces_a_running_or_foreign_container(self):
+        running = inspection({"Status": "running", "Running": True})
+        foreign = json.loads(inspection({"Status": "exited", "Running": False}))
+        foreign["labels"] = {}
+        for found in (running, json.dumps(foreign)):
+            with (
+                self.subTest(found=found),
+                tempfile.TemporaryDirectory() as temporary,
+            ):
+                settings, client = self.make_settings(temporary)
+                record_trusted_image(Path(temporary), client.driver)
+                runtime = RuntimeAdapter("podman", "podman", "podman")
+                runner = RecordingRunner(
+                    [
+                        subprocess.CompletedProcess([], 0, found, ""),
+                        subprocess.CompletedProcess([], 1, "", self.NAME_CONFLICT),
+                        subprocess.CompletedProcess([], 0, found, ""),
+                    ]
+                )
+                with self.assertRaisesRegex(TunnelBoardError, "already in use"):
+                    ContainerService(runner, lambda _preference: runtime).start(
+                        settings, client
+                    )
+                self.assertFalse(any("rm" in call for call in runner.calls))
+
+    def test_stop_and_remove_reach_a_container_compose_does_not_see(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            settings, client = self.make_settings(temporary)
+            record_trusted_image(Path(temporary), client.driver)
+            running = inspection({"Status": "running", "Running": True})
+            runtime = RuntimeAdapter("podman", "podman", "podman")
+            succeeded = subprocess.CompletedProcess([], 0, "", "")
+            present = subprocess.CompletedProcess([], 0, running, "")
+
+            runner = RecordingRunner([succeeded, present])
+            ContainerService(runner, lambda _preference: runtime).stop(settings, client)
+            self.assertEqual(runner.calls[-1], ["podman", "stop", "tunnelboard-alpha"])
+
+            runner = RecordingRunner([present, succeeded, present])
+            ContainerService(runner, lambda _preference: runtime).remove(settings, client)
+            self.assertEqual(
+                runner.calls[-1], ["podman", "rm", "--force", "tunnelboard-alpha"]
+            )
+
     def test_removing_a_container_that_is_gone_is_not_a_failure(self):
         # Removal is what an operator reaches for when something is wrong, so a
         # container that is already gone settles the question: nothing to remove.
@@ -330,6 +399,7 @@ class ContainerServiceTestCase(unittest.TestCase):
                         [], 0, inspection({"Status": "exited", "Running": False}), ""
                     ),
                     subprocess.CompletedProcess([], 0, "", ""),
+                    subprocess.CompletedProcess([], 1, "", "No such object"),
                 ]
             )
             runtime = RuntimeAdapter("docker", "docker", "docker-engine")
@@ -339,7 +409,7 @@ class ContainerServiceTestCase(unittest.TestCase):
             )
 
             self.assertEqual(
-                runner.calls[-1][-3:], ["down", "--remove-orphans", "--volumes"]
+                runner.calls[-2][-3:], ["down", "--remove-orphans", "--volumes"]
             )
 
     def test_a_container_compose_cannot_take_down_is_removed_by_name(self):
