@@ -30,7 +30,13 @@ from .desktop_linux import LinuxDesktopWindow, linux_web_engine_version
 from .desktop_logging import desktop_output
 from .core import load_settings
 from .errors import TunnelBoardError
-from .localization import effective_locale, localize, message, system_locale
+from .localization import (
+    effective_locale,
+    localize,
+    localize_text,
+    message,
+    system_locale,
+)
 from .process import restore_library_path
 from .single_instance import SingleInstance
 from .tray import (
@@ -1297,7 +1303,7 @@ def build_parser() -> argparse.ArgumentParser:
 def _desktop_text(
     code: str, **arguments: str | int | float | bool | None
 ) -> str:
-    return localize(message(code, **arguments), system_locale())
+    return localize_text(code, arguments, system_locale())
 
 
 def frozen_diagnostics(paths: ApplicationPaths) -> dict[str, object]:

@@ -1,13 +1,18 @@
 # SPDX-FileCopyrightText: 2026 José Henrique
 # SPDX-License-Identifier: GPL-3.0-or-later
 
+import io
 import json
 import subprocess
 import tempfile
 import unittest
+from contextlib import redirect_stderr
 from pathlib import Path
+from unittest.mock import patch
 
 from tunnelboard.app_paths import ApplicationPaths, RuntimeEnvironment
+from tunnelboard.desktop import main
+from tunnelboard.errors import TunnelBoardError
 from tunnelboard.images import record_store
 from tunnelboard.runtime import RuntimeAdapter
 from tunnelboard.uninstall_cleanup import cleanup_managed_runtime
@@ -49,6 +54,24 @@ def write_config(root: Path) -> None:
         ),
         encoding="utf-8",
     )
+
+
+class CleanupCommandTestCase(unittest.TestCase):
+    def test_a_long_runtime_error_is_reported_instead_of_crashing(self):
+        detail = "no compatible container runtime is ready; " * 20
+        with (
+            tempfile.TemporaryDirectory() as temporary,
+            patch(
+                "tunnelboard.uninstall_cleanup.cleanup_managed_runtime",
+                side_effect=TunnelBoardError(detail),
+            ),
+            redirect_stderr(io.StringIO()) as output,
+        ):
+            status = main(
+                ["--uninstall-cleanup-runtime", "--config", f"{temporary}/clients.json"]
+            )
+        self.assertEqual(status, 1)
+        self.assertIn(detail, output.getvalue())
 
 
 class CleanupRunner:

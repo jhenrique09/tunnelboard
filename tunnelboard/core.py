@@ -50,7 +50,7 @@ from .hashing import file_sha256
 from .credentials import REFERENCE_RE
 from .endpoints import configured_endpoint, profile_gateways
 from .host_tun import host_tun_provider
-from .localization import Message, localize, message, system_locale
+from .localization import Message, localize_text, system_locale
 from .network_probes import (
     decode_dns_name,
     dns_query_via_socks_endpoint,
@@ -3409,7 +3409,7 @@ def command_test(settings: Settings, name: str) -> None:
 
 
 def _cli_text(code: str, **arguments: str | int | float | bool | None) -> str:
-    return localize(message(code, **arguments), system_locale())
+    return localize_text(code, arguments, system_locale())
 
 
 _CLI_VALUE_CODES = frozenset(

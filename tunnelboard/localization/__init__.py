@@ -300,14 +300,17 @@ class LocalizationService:
         return frozenset(self._catalogues[SOURCE_LOCALE])
 
     def format(self, value: Message, locale: str) -> str:
+        return self.format_text(value.code, value.arguments, locale)
+
+    def format_text(
+        self, code: str, arguments: Mapping[str, Scalar], locale: str
+    ) -> str:
         selected = normalize_locale(locale) or SOURCE_LOCALE
-        template = self._catalogues.get(selected, self._catalogues[SOURCE_LOCALE]).get(
-            value.code
-        )
+        template = self._catalogues.get(selected, self._catalogues[SOURCE_LOCALE]).get(code)
         if template is None:
             template = self._catalogues[SOURCE_LOCALE].get("error.generic")
         try:
-            return template.format_map(dict(value.arguments)) if template else "Something went wrong."
+            return template.format_map(dict(arguments)) if template else "Something went wrong."
         except (KeyError, ValueError, TypeError):
             return self._catalogues[SOURCE_LOCALE].get(
                 "error.generic", "Something went wrong."
@@ -319,3 +322,13 @@ DEFAULT_LOCALIZER = LocalizationService()
 
 def localize(value: Message, locale: str) -> str:
     return DEFAULT_LOCALIZER.format(value, locale)
+
+
+def localize_text(code: str, arguments: Mapping[str, Scalar], locale: str) -> str:
+    """Localize text for the operator's own terminal or private log.
+
+    A `Message` bounds its arguments because it is stored and sent to the interface.
+    Text printed here is neither, and a container runtime's error can be any length:
+    refusing it would replace the reason of a failure with a crash.
+    """
+    return DEFAULT_LOCALIZER.format_text(code, arguments, locale)

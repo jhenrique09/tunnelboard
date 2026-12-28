@@ -13,11 +13,11 @@ import uvicorn
 from .api import DEFAULT_STATIC_DIRECTORY, create_app
 from .core import DEFAULT_CONFIG
 from .errors import TunnelBoardError
-from .localization import localize, message, system_locale
+from .localization import localize_text, system_locale
 
 
 def _text(code: str, **arguments: str | int | float | bool | None) -> str:
-    return localize(message(code, **arguments), system_locale())
+    return localize_text(code, arguments, system_locale())
 
 
 def compiled_web_directory(

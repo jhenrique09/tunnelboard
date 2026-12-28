@@ -11,6 +11,7 @@ from tunnelboard.localization import (
     Message,
     clear_system_locale_cache,
     effective_locale,
+    localize_text,
     message,
     normalize_locale,
     parse_accept_language,
@@ -53,6 +54,14 @@ class SystemLocaleCacheTestCase(unittest.TestCase):
 
 
 class LocalizationTestCase(unittest.TestCase):
+    def test_terminal_text_keeps_a_long_error_that_a_message_refuses(self):
+        detail = "exec: executable file not found; " * 40
+        with self.assertRaises(LocalizationError):
+            message("cli.error", detail=detail)
+        self.assertEqual(
+            localize_text("cli.error", {"detail": detail}, "pt-BR"), f"Erro: {detail}"
+        )
+
     def test_supported_locale_normalization_and_fallback_are_exact(self):
         self.assertEqual(normalize_locale("pt_BR.UTF-8"), "pt-BR")
         self.assertEqual(normalize_locale("en-US"), "en")
