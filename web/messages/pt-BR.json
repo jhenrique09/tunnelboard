@@ -771,6 +771,8 @@
   "prerequisite_runtime_unavailable": "O motor de contêineres está indisponível ou não está em execução.",
   "prerequisite_runtime_remediation": "Inicie ou instale um motor de contêineres compatível e verifique novamente.",
   "prerequisite_runtime_podman_socket": "O socket de API do Podman não está em execução. Execute “systemctl --user enable --now podman.socket” em um terminal e verifique novamente.",
+  "prerequisite_runtime_compose_missing": "O motor de contêineres está instalado, mas o Docker Compose não está disponível. Instale o Docker Compose e verifique novamente.",
+  "prerequisite_runtime_compose_missing_windows": "O Podman está instalado, mas o Docker Compose não está disponível. Execute “winget install -e --id Docker.DockerCompose” em um terminal, depois encerre e abra o TunnelBoard novamente.",
   "prerequisite_routing_resources_ready": "Os recursos do serviço de roteamento e do sing-box correspondem a esta plataforma.",
   "prerequisite_routing_resources_missing": "Os recursos de roteamento incluídos estão ausentes ou são incompatíveis.",
   "prerequisite_routing_resources_remediation": "Use uma compilação completa do TunnelBoard para esta plataforma.",

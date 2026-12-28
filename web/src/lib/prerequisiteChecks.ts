@@ -15,6 +15,12 @@ const titles: Record<string, MessageId> = {
   unavailable_page_port: 'prerequisite_unavailable_page_port'
 };
 
+const runtimeRemediations: Record<string, MessageId> = {
+  'prerequisite.runtime.podman_socket': 'prerequisite_runtime_podman_socket',
+  'prerequisite.runtime.compose_missing': 'prerequisite_runtime_compose_missing',
+  'prerequisite.runtime.compose_missing_windows': 'prerequisite_runtime_compose_missing_windows'
+};
+
 export function prerequisiteCheckTitle(check: CheckResult): string {
   // A check this build has no name for gets neutral wording, not its raw id.
   return t(titles[check.id] ?? 'prerequisite_other_check');
@@ -61,9 +67,7 @@ export function prerequisiteCheckMessage(check: CheckResult, routeOverlapCount: 
 
 /** What to do about an unavailable container engine, from the code its status carries. */
 export function runtimeRemediation(code: unknown): string {
-  return code === 'prerequisite.runtime.podman_socket'
-    ? t('prerequisite_runtime_podman_socket')
-    : t('prerequisite_runtime_remediation');
+  return t(runtimeRemediations[String(code)] ?? 'prerequisite_runtime_remediation');
 }
 
 export function prerequisiteCheckRemediation(check: CheckResult): string {

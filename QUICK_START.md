@@ -20,7 +20,8 @@ All commands must be run from the repository root unless stated otherwise.
 - Node.js 26 LTS and npm (22.17 or a later 22.x release, and 24, also work);
 - Docker with Compose v2, OrbStack through its Docker-compatible CLI, or a validated
   Podman installation. When Podman uses Docker Compose, enable its API socket once
-  with `systemctl --user enable --now podman.socket`;
+  with `systemctl --user enable --now podman.socket`. On Windows, Podman needs a
+  Compose provider: `winget install -e --id Docker.DockerCompose`;
 - Linux container support with `NET_ADMIN` and `/dev/net/tun` for real VPN use;
 - a few GiB of free disk space if you intend to build driver images locally, which
   is the checkout workflow; packaged desktop releases carry one verified multi-image

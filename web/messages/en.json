@@ -771,6 +771,8 @@
   "prerequisite_runtime_unavailable": "The container engine is unavailable or not running.",
   "prerequisite_runtime_remediation": "Start or install a supported container engine, then check again.",
   "prerequisite_runtime_podman_socket": "Podman’s API socket is not running. Run “systemctl --user enable --now podman.socket” in a terminal, then check again.",
+  "prerequisite_runtime_compose_missing": "The container engine is installed, but Docker Compose is not available. Install Docker Compose, then check again.",
+  "prerequisite_runtime_compose_missing_windows": "Podman is installed, but Docker Compose is not available. Run “winget install -e --id Docker.DockerCompose” in a terminal, then quit and reopen TunnelBoard.",
   "prerequisite_routing_resources_ready": "The routing service and sing-box resources match this platform.",
   "prerequisite_routing_resources_missing": "The bundled routing resources are missing or incompatible.",
   "prerequisite_routing_resources_remediation": "Use a complete TunnelBoard desktop build for this platform.",

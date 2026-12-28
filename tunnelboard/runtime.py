@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Callable, Literal, Sequence
 
 from .errors import TunnelBoardError
-from .process import run
+from .process import TIMEOUT_EXIT_CODE, run
 
 
 RunResult = subprocess.CompletedProcess[str]
@@ -136,6 +136,39 @@ class PodmanSocketError(RuntimeProbeError):
             "stopped",
             f"the Podman API socket is not running; run `{self.REMEDIATION}`",
         )
+
+
+class ComposeMissingError(RuntimeProbeError):
+    """The runtime answers, but it has no Compose provider to run a project with."""
+
+    REMEDIATION = "Install Docker Compose, then check again."
+
+    def __init__(self, message: str) -> None:
+        super().__init__("incompatible", message)
+
+
+def _compose_probe_error(result: RunResult, fallback: str) -> RuntimeProbeError:
+    """Tell an absent Compose provider from one that did not answer in time."""
+    message = (result.stderr or fallback).strip()
+    if result.returncode == TIMEOUT_EXIT_CODE:
+        return RuntimeProbeError("incompatible", message)
+    return ComposeMissingError(message)
+
+
+def _compose_remediation(kind: str) -> tuple[str, str]:
+    """The Compose remedy and its message code for one runtime on this platform.
+
+    The Windows package installs a standalone executable, which Podman finds on PATH
+    and Docker does not use as a plugin. A running application keeps the PATH it
+    started with, so it has to be opened again.
+    """
+    if kind == "podman" and platform.system() == "Windows":
+        return (
+            "Run `winget install -e --id Docker.DockerCompose`, then quit and reopen "
+            "TunnelBoard.",
+            "prerequisite.runtime.compose_missing_windows",
+        )
+    return ComposeMissingError.REMEDIATION, "prerequisite.runtime.compose_missing"
 
 
 class RuntimeUnavailableError(TunnelBoardError):
@@ -511,10 +544,7 @@ def inspect_docker(executable: str, runner: Runner = default_runner) -> RuntimeA
 
     compose = runner([executable, "compose", "version", "--short"])
     if compose.returncode != 0:
-        raise RuntimeProbeError(
-            "incompatible",
-            (compose.stderr or "Docker Compose v2 is unavailable").strip(),
-        )
+        raise _compose_probe_error(compose, "Docker Compose v2 is unavailable")
     context_result = runner([executable, "context", "show"])
     context = context_result.stdout.strip() if context_result.returncode == 0 else ""
     client = version_data.get("Client", {}) if isinstance(version_data, dict) else {}
@@ -576,10 +606,7 @@ def inspect_podman(executable: str, runner: Runner = default_runner) -> RuntimeA
 
     compose = runner([executable, "compose", "version"])
     if compose.returncode != 0:
-        raise RuntimeProbeError(
-            "incompatible",
-            (compose.stderr or "Podman Compose provider is unavailable").strip(),
-        )
+        raise _compose_probe_error(compose, "Podman Compose provider is unavailable")
     host = info.get("host", {}) if isinstance(info, dict) else {}
     if _podman_socket_missing(host, compose.stdout or ""):
         raise PodmanSocketError()
@@ -692,6 +719,27 @@ def inspect_runtime_availability(
                 ),
                 None,
             )
+        without_compose = next(
+            (failure for failure in installed if failure.remediation), None
+        )
+        if without_compose is not None:
+            label = (
+                "OrbStack"
+                if without_compose.provider == "orbstack"
+                else without_compose.kind.title()
+            )
+            remediation, remediation_code = _compose_remediation(without_compose.kind)
+            return (
+                RuntimeAvailability(
+                    "incompatible",
+                    without_compose.kind,
+                    without_compose.provider,
+                    f"{label} is installed, but Docker Compose is not available.",
+                    remediation,
+                    remediation_code,
+                ),
+                None,
+            )
         if installed:
             label = installed[0].kind.title()
             return (
@@ -700,7 +748,7 @@ def inspect_runtime_availability(
                     installed[0].kind,
                     installed[0].provider,
                     f"{label} is installed but is not compatible with TunnelBoard.",
-                    "Install or enable its Compose provider, then check again.",
+                    "Check its installation, then check again.",
                 ),
                 None,
             )

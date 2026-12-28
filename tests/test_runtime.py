@@ -12,6 +12,7 @@ from unittest.mock import patch
 
 from tunnelboard.errors import TunnelBoardError
 from tunnelboard.runtime import (
+    ComposeMissingError,
     RuntimeAdapter,
     RuntimeFailure,
     RuntimeProbeError,
@@ -19,6 +20,7 @@ from tunnelboard.runtime import (
     inspect_docker,
     inspect_podman,
     inspect_runtime_availability,
+    resolve_runtime,
     runtime_executable,
 )
 
@@ -204,6 +206,72 @@ class RuntimeAdapterTestCase(unittest.TestCase):
         document = availability.to_dict()
         self.assertEqual(document["remediation_code"], "prerequisite.runtime.podman_socket")
         self.assertIn("podman.socket", document["remediation_fallback"])
+
+    def _podman_without_compose(self, returncode, system):
+        runner = FakeRunner(
+            {
+                ("info", "--format", "json"): response([], json.dumps({"host": {}})),
+                ("version", "--format", "json"): response(
+                    [], json.dumps({"Version": "5.8.10"})
+                ),
+                ("compose", "version"): response(
+                    [], returncode=returncode, stderr="looking up compose provider failed"
+                ),
+            }
+        )
+        with (
+            patch(
+                "tunnelboard.runtime.runtime_executable",
+                side_effect=lambda kind: "podman" if kind == "podman" else None,
+            ),
+            patch("tunnelboard.runtime.platform.system", return_value=system),
+        ):
+            availability, runtime = inspect_runtime_availability(
+                "auto", lambda preference: resolve_runtime(preference, runner)
+            )
+        self.assertIsNone(runtime)
+        self.assertEqual(availability.state, "incompatible")
+        return availability.to_dict()
+
+    def test_a_missing_compose_provider_is_named_with_its_remedy(self):
+        linux = self._podman_without_compose(125, "Linux")
+        self.assertEqual(
+            linux["fallback"], "Podman is installed, but Docker Compose is not available."
+        )
+        self.assertEqual(linux["remediation_code"], "prerequisite.runtime.compose_missing")
+        self.assertNotIn("winget", linux["remediation_fallback"])
+
+        windows = self._podman_without_compose(125, "Windows")
+        self.assertEqual(
+            windows["remediation_code"], "prerequisite.runtime.compose_missing_windows"
+        )
+        self.assertIn(
+            "winget install -e --id Docker.DockerCompose", windows["remediation_fallback"]
+        )
+
+    def test_a_compose_provider_that_times_out_is_not_reported_as_missing(self):
+        document = self._podman_without_compose(124, "Windows")
+        self.assertEqual(document["remediation_code"], "prerequisite.runtime.remediation")
+
+    def test_docker_on_windows_is_not_offered_the_standalone_compose_package(self):
+        def unavailable(_preference):
+            raise RuntimeUnavailableError(
+                (
+                    RuntimeFailure(
+                        "docker",
+                        "incompatible",
+                        "compose missing",
+                        "docker",
+                        ComposeMissingError.REMEDIATION,
+                    ),
+                )
+            )
+
+        with patch("tunnelboard.runtime.platform.system", return_value="Windows"):
+            availability, _runtime = inspect_runtime_availability("auto", unavailable)
+        self.assertEqual(
+            availability.remediation_code, "prerequisite.runtime.compose_missing"
+        )
 
     def test_runtime_commands_use_selected_executable(self):
         adapter = RuntimeAdapter("podman", "/opt/bin/podman", "podman")

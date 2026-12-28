@@ -56,6 +56,20 @@ describe('prerequisite check wording', () => {
     expect(runtimeRemediation('prerequisite.runtime.remediation')).toBe(t('prerequisite_runtime_remediation'));
   });
 
+  it('says that Docker Compose is what the container engine is missing', () => {
+    browserGlobals();
+    const generic = 'prerequisite.runtime.compose_missing';
+    const windows = 'prerequisite.runtime.compose_missing_windows';
+    for (const locale of ['en', 'pt-BR'] as const) {
+      applyLocale(locale);
+      expect(runtimeRemediation(generic)).toContain('Docker Compose');
+      expect(runtimeRemediation(generic)).not.toContain('winget');
+      expect(runtimeRemediation(windows)).toContain('winget install -e --id Docker.DockerCompose');
+      expect(prerequisiteCheckRemediation(check('container_runtime', 'incompatible', { remediation_code: windows })))
+        .toBe(runtimeRemediation(windows));
+    }
+  });
+
   it('names the help page port check and its binding', () => {
     browserGlobals();
     applyLocale('en');
