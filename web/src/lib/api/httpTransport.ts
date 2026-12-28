@@ -121,6 +121,7 @@ export function httpRequest(
       init: json('POST', { expected_revision_id: payload.expected_revision_id, acknowledged_connections: payload.acknowledged_connections ?? [] })
     };
     case 'setup_routing_service': return { path: '/api/v1/routing-service/setup', init: { method: 'POST' } };
+    case 'enable_rootful_podman': return { path: '/api/v1/container-runtime/rootful', init: { method: 'POST' } };
     case 'stop_routing_service': return { path: '/api/v1/routing-service/stop', init: { method: 'POST' } };
     case 'uninstall_routing_service': return { path: '/api/v1/routing-service/uninstall', init: { method: 'POST' } };
     case 'prepare_uninstall': return { path: '/api/v1/application/uninstall-preparation', init: { method: 'POST' } };

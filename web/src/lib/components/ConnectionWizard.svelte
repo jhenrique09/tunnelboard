@@ -4,8 +4,9 @@
 
   import { onDestroy } from 'svelte';
   import { TunnelBoardClient } from '#lib/api/client.ts';
-  import type { AuthChallenge, AuthMethod, DriverInfo, OperationRecord, RouteChangeReview, VpnSummary } from '#lib/api/types.ts';
+  import type { AuthChallenge, AuthMethod, ContainerRuntimeStatus, DriverInfo, OperationRecord, RouteChangeReview, VpnSummary } from '#lib/api/types.ts';
   import { userFacingError } from '#lib/userError.ts';
+  import { ROOTLESS_MACHINE_ERROR, rootlessBlock } from '#lib/rootlessRuntime.ts';
   import { formatList, formatMessage, formatNumber, t } from '#lib/i18n.ts';
   import {
     authLabel,
@@ -34,7 +35,11 @@
     onclose,
     oncreated,
     onapplyroutes,
-    resumeVpn = null
+    resumeVpn = null,
+    runtime = null,
+    rootfulSwitching = false,
+    rootfulFailure = '',
+    onenablerootful
   }: {
     client: TunnelBoardClient;
     drivers?: DriverInfo[];
@@ -43,6 +48,10 @@
     /** "Apply now" after the networks the VPN offers were saved. */
     onapplyroutes?: (review: RouteChangeReview) => void;
     resumeVpn?: VpnSummary | null;
+    runtime?: ContainerRuntimeStatus | null;
+    rootfulSwitching?: boolean;
+    rootfulFailure?: string;
+    onenablerootful?: () => void;
   } = $props();
 
   let step = $state(1);
@@ -53,6 +62,7 @@
   const driver = $derived(
     drivers.find((item) => item.kind === chosenKind) ?? selectable[0] ?? drivers[0]
   );
+  const blocked = $derived(rootlessBlock(driver, runtime));
   const methods = $derived<AuthMethod[]>(driver?.auth_methods ?? ['password']);
 
   let name = $state('');
@@ -287,6 +297,14 @@
   }
 </script>
 
+{#snippet rootfulButton()}
+  <button class="button secondary" disabled={rootfulSwitching || submitting} aria-busy={rootfulSwitching} onclick={() => onenablerootful?.()}>
+    {#if rootfulSwitching}<span class="button-spinner" aria-hidden="true"></span>{/if}
+    {t('rootful_action')}
+  </button>
+  {#if rootfulFailure}<p class="error" role="alert">{rootfulFailure}</p>{/if}
+{/snippet}
+
 {#if resourceVpn}
   <ResourceSetupDialog vpn={resourceVpn} {client} {onclose} onchanged={async () => {
     await oncreated(resourceVpn!.id);
@@ -344,6 +362,12 @@
             {/each}
           </select>
         </label>
+        {#if blocked && driver}
+          <div class="engine-warning" role="status">
+            <p>{t(blocked === 'machine' ? 'rootful_wizard_machine' : 'rootful_wizard_host', { driver: driver.label })}</p>
+            {#if blocked === 'machine'}{@render rootfulButton()}{/if}
+          </div>
+        {/if}
         <label>
           {t('wizard_identifier')}
           <input bind:value={name} autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" placeholder="customer-a" />
@@ -451,6 +475,9 @@
         </div>
       {/if}
       {#if error}<p class="error error-box" role="alert">{error}</p>{/if}
+      {#if error && blocked === 'machine' && operation?.error_code === ROOTLESS_MACHINE_ERROR}
+        <div class="engine-warning">{@render rootfulButton()}</div>
+      {/if}
       {#if error && persisted}
         <p class="hint">
           {t('wizard_saved_retry')}
@@ -464,7 +491,7 @@
           {step === 1 ? t('common_cancel') : t('common_back')}
         </button>
         {#if step === 1}
-          <button class="button" disabled={!validName || !driver?.available} onclick={() => step = 2}>{t('common_continue')}</button>
+          <button class="button" disabled={!validName || !driver?.available || rootfulSwitching} onclick={() => step = 2}>{t('common_continue')}</button>
         {:else if step === 2}
           <button class="button" disabled={!readyToImport} onclick={() => step = 3}>{t('wizard_review')}</button>
         {:else}
@@ -473,7 +500,7 @@
       {:else if operation?.status === 'failed'}
         {#if persisted}
           <button class="button secondary" disabled={submitting} onclick={close}>{t('common_close')}</button>
-          <button class="button" disabled={submitting} onclick={retry}>{t('common_retry')}</button>
+          <button class="button" disabled={submitting || rootfulSwitching} onclick={retry}>{t('common_retry')}</button>
         {:else if persisted === false}
           <button class="button secondary" disabled={submitting} onclick={close}>{t('common_cancel')}</button>
           <button class="button" disabled={submitting} onclick={returnToConfiguration}>{t('common_back')}</button>
@@ -542,6 +569,9 @@
   .spinner.complete { border-color: var(--ok); background: var(--ok); animation: none; }
   .failed .spinner { border-color: var(--danger); animation: none; }
   .error { margin: -0.25rem 0 0; color: var(--danger); font-size: 0.78rem; }
+  .engine-warning { display: grid; justify-items: start; gap: 0.7rem; padding: 0.875rem; border: 1px solid color-mix(in srgb, var(--warn) 40%, var(--line)); border-radius: 10px; }
+  .engine-warning p { margin: 0; color: var(--ink2); font-size: 0.81rem; line-height: 1.5; }
+  .engine-warning p.error { color: var(--danger); }
   .error-box { margin: 0; padding: 0.875rem; border-radius: 10px; background: var(--sunk); }
   footer { display: flex; align-items: center; justify-content: flex-end; gap: 0.625rem; padding: 1rem 1.75rem; border-top: 1px solid var(--line); }
   footer .button.secondary { border-color: transparent; background: transparent; }

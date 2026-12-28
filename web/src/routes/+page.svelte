@@ -23,6 +23,8 @@
   import WorkspaceBar from '#lib/components/WorkspaceBar.svelte';
   import OperationProgressBanner from '#lib/components/OperationProgressBanner.svelte';
   import { userFacingError } from '#lib/userError.ts';
+  import { ROOTLESS_MACHINE_ERROR } from '#lib/rootlessRuntime.ts';
+  import { RuntimeController } from '#lib/dashboard/runtimeController.ts';
   import { credentialSaveNotices } from '#lib/vpnTypes.ts';
   import { unsupportedHostRouting } from '#lib/backendNotices.ts';
   import { applyLocale, formatMessage, formatPlural, t, type MessageId } from '#lib/i18n.ts';
@@ -64,6 +66,7 @@
     typeof window !== 'undefined' ? client.rememberedWindowControls() : null
   );
   initializeTheme();
+  const containerEngine = new RuntimeController(dashboard, statusSync, dialogs, client);
   const settings = new ApplicationSettings(dashboard, statusSync, dialogs, client);
   $effect(() => {
     if (!dashboard.notice) return;
@@ -317,7 +320,12 @@
           {#if dashboard.failureRetry}
             <button class="button secondary" onclick={() => dashboard.retryFailedRead()}>{t('common_retry')}</button>
           {:else}
-            <button class="button secondary" onclick={() => dashboard.clearFailure()}>{t('common_dismiss')}</button>
+            <div class="banner-actions">
+              {#if dashboard.failureCode === ROOTLESS_MACHINE_ERROR}
+                <button class="button" disabled={dashboard.connectionActionsBusy} onclick={() => containerEngine.enableRootful()}>{t('rootful_action')}</button>
+              {/if}
+              <button class="button secondary" onclick={() => dashboard.clearFailure()}>{t('common_dismiss')}</button>
+            </div>
           {/if}
         </div>
       {/if}
@@ -463,6 +471,7 @@
     configurationSaved,
     vpnCreated,
     connectionsImported: (operation) => void connectionsImported(operation),
+    enableRootful: () => containerEngine.enableRootful(),
     saveApplicationPreferences: (nextPreferences, nextTheme) => void settings.save(nextPreferences, nextTheme),
     prepareApplicationUninstall: () => settings.prepareUninstall(),
     closeApplicationSettings: () => settings.close()
@@ -470,6 +479,7 @@
 />
 
 <style>
+  .banner-actions { display: flex; flex: 0 0 auto; gap: 0.5rem; }
   .operation-banners { position: fixed; right: 1.2rem; bottom: 1.2rem; z-index: 70; display: grid; gap: 0.55rem; width: min(24rem, calc(100vw - 2.4rem)); }
   .banner.provider { border-color: color-mix(in srgb, var(--warn) 35%, transparent); background: color-mix(in srgb, var(--warn) 6%, transparent); }
   .banner.provider strong { color: var(--warn); }

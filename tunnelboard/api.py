@@ -890,6 +890,10 @@ def create_app(
     def setup_routing_service():
         return domain.setup_routing_service()
 
+    @app.post(f"/api/{API_VERSION}/container-runtime/rootful", status_code=status.HTTP_202_ACCEPTED)
+    def enable_rootful_podman():
+        return domain.enable_rootful_podman()
+
     @app.post(f"/api/{API_VERSION}/routing-service/stop", status_code=status.HTTP_202_ACCEPTED)
     def stop_routing_service():
         return domain.stop_routing_service()

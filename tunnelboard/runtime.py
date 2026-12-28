@@ -89,6 +89,9 @@ class RuntimeAvailability:
     message: str
     remediation: str | None
     remediation_code: str = "prerequisite.runtime.remediation"
+    # Why a driver that needs device rules cannot start, and whether it can be changed.
+    rootless: bool = False
+    machine: bool = False
 
     @property
     def ready(self) -> bool:
@@ -107,6 +110,8 @@ class RuntimeAvailability:
             ),
             "remediation_fallback": self.remediation,
             "ready": self.ready,
+            "rootless": self.rootless,
+            "machine": self.machine,
         }
 
 
@@ -787,6 +792,8 @@ def inspect_runtime_availability(
             runtime.provider,
             f"{runtime.provider} is ready through {runtime.kind}.",
             None,
+            rootless=runtime.rootless,
+            machine=runtime.rootless and runtime.remote,
         ),
         runtime,
     )

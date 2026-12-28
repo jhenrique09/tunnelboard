@@ -279,6 +279,12 @@ export class TunnelBoardClient {
     ).operation;
   }
 
+  async enableRootfulPodman(): Promise<OperationRecord> {
+    return (
+      await this.request<{ operation: OperationRecord }>('enable_rootful_podman')
+    ).operation;
+  }
+
   async stopRoutingService(): Promise<OperationRecord> {
     return (
       await this.request<{ operation: OperationRecord }>('stop_routing_service')

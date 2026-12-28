@@ -255,11 +255,11 @@ describe('localized presentation helpers', () => {
     })).toBe('Mantendo 1 conexão VPN ativa (customer-a); reiniciando 2 (customer-b, customer-c)');
   });
 
-  it('explains what to change for a rootless container engine', () => {
+  it('explains why a driver cannot start on a rootless container engine', () => {
     browserGlobals();
     applyLocale('en');
     expect(formatMessage('error.runtime_rootless_machine', { driver: 'Fortinet SSL VPN' }))
-      .toContain('podman machine set --rootful');
+      .toBe('Fortinet SSL VPN does not work with Podman in rootless mode. Enable rootful mode to start this connection.');
   });
 
   it('localizes every uninstall preparation phase', () => {

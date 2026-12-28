@@ -97,6 +97,8 @@ export interface DriverInfo {
   auth_methods: AuthMethod[];
   default_auth: AuthMethod;
   required_options: string[];
+  /** Device access a rootless container engine cannot grant. */
+  device_cgroup_rules?: string[];
   publishable: boolean;
   contract_version: string;
   available: boolean;
@@ -193,6 +195,10 @@ export interface ContainerRuntimeStatus {
   remediation_code: string | null;
   remediation_fallback: string | null;
   ready: boolean;
+  /** Containers run without root, which some drivers cannot work with. */
+  rootless?: boolean;
+  /** Rootless in a machine Podman manages, whose mode TunnelBoard can change. */
+  machine?: boolean;
 }
 
 /** Who owns a route: the operator, or synchronization with the VPN's offered networks. */

@@ -159,6 +159,7 @@ class DesktopBridge:
             "restore_routing_revision": self._restore_routing_revision,
             "apply_routes": self._apply_routes,
             "setup_routing_service": lambda _payload: application.setup_routing_service(),
+            "enable_rootful_podman": lambda _payload: application.enable_rootful_podman(),
             "stop_routing_service": lambda _payload: application.stop_routing_service(),
             "uninstall_routing_service": lambda _payload: application.uninstall_routing_service(),
             "prepare_uninstall": lambda _payload: application.prepare_uninstall(),

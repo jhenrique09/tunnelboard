@@ -203,6 +203,10 @@
     {client}
     drivers={dashboard.drivers}
     resumeVpn={dialogs.resourceSetupVpn}
+    runtime={dashboard.containerRuntime}
+    rootfulSwitching={dashboard.rootfulSwitching}
+    rootfulFailure={dashboard.rootfulFailure}
+    onenablerootful={handlers.enableRootful}
     onclose={() => dialogs.closeWizard()}
     oncreated={handlers.vpnCreated}
     onapplyroutes={(review) => {

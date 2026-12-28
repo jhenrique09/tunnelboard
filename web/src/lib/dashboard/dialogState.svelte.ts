@@ -26,6 +26,7 @@ export interface ConfirmationRequest {
 
 /** What the dialogs hand back to the dashboard when the operator confirms them. */
 export interface DialogHandlers {
+  enableRootful: () => void;
   applyReviewedRoutes: (force: boolean, review: RouteChangeReview) => void;
   routingRevisionRestored: () => void;
   routeSaved: () => void | Promise<void>;

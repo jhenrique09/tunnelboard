@@ -65,11 +65,13 @@ from .errors import TunnelBoardError
 from .favorite_services import FavoriteServiceService, service_copy_value, service_to_dict, service_url
 from .host_tun import host_tun_provider
 from .images import record_store
+from .diagnostic_logging import report_exception
 from .localization import Message, effective_locale, localize, message
 from .monitoring import VpnState, VpnStateStore
 from .operations import OperationExecutor, OperationStore
 from .organization import ConnectionOrganizationService
 from .group_operations import ConnectionGroupCoordinator
+from .podman_machine import PodmanMachine
 from .prerequisites import PrerequisiteReport, check_prerequisites
 from .preferences import PreferenceService
 from .route_activation import RouteActivationCoordinator
@@ -491,6 +493,7 @@ class TunnelBoardApplication:
                 installed_executable=executable,
             ),
         )
+        self.podman_machine_factory = PodmanMachine
         self.route_activation = RouteActivationCoordinator(
             self.route_apply,
             self.containers,
@@ -2608,6 +2611,105 @@ class TunnelBoardApplication:
                 "routing", True, "stop_routing_service", work
             ).to_dict()
         }
+
+    def enable_rootful_podman(self):
+        """Switch the operator's Podman machine to rootful mode, once they confirmed.
+
+        Every container in the machine stops with it. TunnelBoard stops its own
+        connections first, so their drivers can clean up, and starts them again
+        afterwards; the two modes keep separate images, so those are imported again.
+        """
+        settings = load_settings(self.config_path)
+        keys = ("routing", *(f"connection:{client.name}" for client in settings.clients))
+
+        def work(update):
+            settings = load_settings(self.config_path)
+            runtime = self.runtime_resolver(settings.container_runtime)
+            if runtime.kind != "podman" or not (runtime.rootless and runtime.remote):
+                return {"changed": False, "restarted_connections": 0, "failed_connections": []}
+            machine = self.podman_machine_factory(runtime.executable)
+            name = machine.name()
+            running = set(self._running_names(settings))
+            active = tuple(client for client in settings.clients if client.name in running)
+            names = tuple(client.name for client in active)
+            self.states.expect_reconnections(names)
+            try:
+                if active:
+                    update(
+                        "stopping_connections",
+                        "operation.podman.stopping_connections",
+                        {"count": len(active)},
+                    )
+                    self.containers.stop_named_many(settings, active)
+                    self.containers.wait_stopped(settings, active)
+                    self.states.confirm_expected_reconnections(names)
+                update("switching_podman", "operation.podman.switching")
+                machine.enable_rootful(name)
+                self.containers.invalidate_runtime_cache()
+                if self.runtime_resolver(settings.container_runtime).rootless:
+                    raise TunnelBoardError(
+                        "Podman is still rootless after the machine was changed",
+                        operator_message=Message("error.podman_rootful_failed", {}),
+                    )
+            except Exception:
+                self.containers.invalidate_runtime_cache()
+                self._restart_after_runtime_change(settings, active, update)
+                raise
+            failed = self._restart_after_runtime_change(settings, active, update)
+            return {
+                "changed": True,
+                "restarted_connections": len(active) - len(failed),
+                "failed_connections": failed,
+            }
+
+        return {
+            "operation": self._submit_operation_claiming(
+                keys, "enable_rootful_podman", work
+            ).to_dict()
+        }
+
+    def _restart_after_runtime_change(self, settings, clients, update) -> list[str]:
+        """Start the connections that were active; the names of those that did not."""
+        if clients:
+            update(
+                "restarting_connections",
+                "operation.routes.restarting_connections",
+                {"count": len(clients)},
+            )
+        failed = []
+        for client in clients:
+            try:
+                self._recreate_existing_connection(settings, client, update)
+            except Exception as error:
+                self.states.cancel_expected_reconnection(client.name)
+                report_exception(
+                    error, context=f"[rootful Podman] {client.name} did not start again"
+                )
+                failed.append(client.name)
+        return failed
+
+    def _submit_operation_claiming(self, keys: Sequence[str], kind, work):
+        """Submit an operation that needs every one of these subjects alone."""
+        claimed: list[str] = []
+
+        def release() -> None:
+            while claimed:
+                self._release_operation(claimed.pop(), True)
+
+        def claimed_work(update):
+            try:
+                return work(update)
+            finally:
+                release()
+
+        try:
+            for key in keys:
+                self._claim_operation(key, True)
+                claimed.append(key)
+            return self._submit_operation(kind, claimed_work, tray_activity=True)
+        except Exception:
+            release()
+            raise
 
     def uninstall_routing_service(self):
         def work(update):

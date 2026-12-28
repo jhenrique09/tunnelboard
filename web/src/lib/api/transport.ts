@@ -65,6 +65,7 @@ export type OperationName =
   | 'apply_routes'
   | 'setup_routing_service'
   | 'stop_routing_service'
+  | 'enable_rootful_podman'
   | 'uninstall_routing_service'
   | 'prepare_uninstall'
   | 'route_sync_status'

@@ -85,6 +85,11 @@ export class DashboardState {
   failure = $state('');
   failureRetry = $state<(() => Promise<void>) | null>(null);
   failureTitle = $state(t('error_generic'));
+  /** The code of the shown failure, for the ones the interface can solve. */
+  failureCode = $state<string | null>(null);
+  /** Podman is being switched to rootful mode, and what went wrong last time. */
+  rootfulSwitching = $state(false);
+  rootfulFailure = $state('');
   notice = $state('');
   noticeTitle = $state(t('page_routes_activated'));
 
@@ -237,7 +242,8 @@ export class DashboardState {
    * Shows a failure. The title is required so a failure never inherits the title of
    * an earlier, unrelated one.
    */
-  reportFailure(title: string, message: string, retry: (() => Promise<void>) | null = null) {
+  reportFailure(title: string, message: string, retry: (() => Promise<void>) | null = null, code: string | null = null) {
+    this.failureCode = code;
     this.failureTitle = title;
     this.failure = message;
     // A failed operation must not inherit the recovery action of an earlier read.
@@ -246,6 +252,7 @@ export class DashboardState {
 
   clearFailure() {
     this.failure = '';
+    this.failureCode = null;
     this.failureRetry = null;
   }
 

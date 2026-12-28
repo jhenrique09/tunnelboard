@@ -126,6 +126,10 @@ const structuredMessages: Record<string, MessageId> = {
   'error.route_review_stale': 'error_route_review_stale',
   'error.runtime_rootless_machine': 'error_runtime_rootless_machine',
   'error.runtime_rootless': 'error_runtime_rootless',
+  'error.podman_machine_unavailable': 'error_podman_machine_unavailable',
+  'error.podman_rootful_failed': 'error_podman_rootful_failed',
+  'operation.podman.stopping_connections': 'operation_podman_stopping_connections',
+  'operation.podman.switching': 'operation_podman_switching',
   'error.route_restore_connection_unavailable': 'error_route_restore_connection_unavailable',
   'error.route_sync_stale': 'error_route_sync_stale',
   'error.route_sync_rejected': 'error_route_sync_rejected',
@@ -223,6 +227,7 @@ const structuredMessages: Record<string, MessageId> = {
 
 /** Structured messages worded differently for one item, and the argument that counts it. */
 const singularMessages: Record<string, { count: string; one: MessageId }> = {
+  'operation.podman.stopping_connections': { count: 'count', one: 'operation_podman_stopping_connections_one' },
   'operation.routes.stopping_connections': { count: 'count', one: 'operation_routes_stopping_connections_one' },
   'operation.routes.restarting_connections': { count: 'count', one: 'operation_routes_restarting_connections_one' },
   'operation.routes.keeping_connections': { count: 'kept', one: 'operation_routes_keeping_connections_one' },

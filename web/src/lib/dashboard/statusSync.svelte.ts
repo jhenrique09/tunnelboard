@@ -226,7 +226,7 @@ export class StatusSync {
             current.error_code,
             current.error_arguments
           );
-          state.reportFailure(operationFailureTitle, operationError);
+          state.reportFailure(operationFailureTitle, operationError, null, current.error_code);
           this.releaseActiveOperation(operation.id);
           await onfailure?.(operationError);
           return null;
@@ -273,7 +273,7 @@ export class StatusSync {
           if (state.visibleChallenge?.client === vpnName) state.presentChallenge(null);
           if (!state.interruptedVpnOperations[vpnName]) {
             const operationError = formatMessage(current.error_code, current.error_arguments);
-            state.reportFailure(operationFailureTitle, operationError);
+            state.reportFailure(operationFailureTitle, operationError, null, current.error_code);
             await onfailure?.(operationError);
           }
           return;
