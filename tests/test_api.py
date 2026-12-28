@@ -1133,15 +1133,22 @@ class OnboardingApiTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.containers.calls, [])
 
         # Stopping is always possible, and a missing service only leaves SOCKS5.
-        self.assertEqual(
-            (await self.client.post("/api/v1/vpns/alpha/stop", headers=self.headers)).status_code,
-            202,
-        )
-        self.routing_state = "missing"
-        self.assertEqual(
-            (await self.client.post("/api/v1/vpns/alpha/start", headers=self.headers)).status_code,
-            202,
-        )
+        for state, action in (("stopped", "stop"), ("missing", "start")):
+            self.routing_state = state
+            with self.subTest(state=state, action=action):
+                response = await self.client.post(
+                    f"/api/v1/vpns/alpha/{action}", headers=self.headers
+                )
+                self.assertEqual(response.status_code, 202)
+                # The operation writes below the directory that the teardown removes.
+                operation_id = response.json()["operation"]["id"]
+                deadline = time.monotonic() + 30
+                while time.monotonic() < deadline:
+                    operation = await self.client.get(f"/api/v1/operations/{operation_id}")
+                    if operation.json()["status"] in {"succeeded", "failed"}:
+                        break
+                    await asyncio.sleep(0.01)
+                self.assertEqual(operation.json()["status"], "succeeded")
 
     async def test_stopped_runtime_rejects_container_mutations_before_queueing(self):
         self.config.write_text(json.dumps(configuration()), encoding="utf-8")
