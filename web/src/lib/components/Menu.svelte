@@ -154,7 +154,7 @@
   .toolbar .menu-trigger { color: var(--ink); }
   .menu-trigger:hover, .open .menu-trigger { color: var(--ink); background: var(--sunk); }
   .menu-trigger:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
-  .menu-popup { position: absolute; z-index: 15; top: calc(100% + 0.4rem); right: 0; display: grid; width: max-content; min-width: 16.75rem; max-width: 22rem; padding: 0.375rem; border-radius: 12px; background: var(--card); box-shadow: 0 0 0 1px var(--line), 0 16px 44px rgba(20, 22, 25, 0.2); }
+  .menu-popup { position: absolute; z-index: 15; top: calc(100% + 0.4rem); right: 0; display: grid; width: max-content; min-width: 16.75rem; max-width: 22rem; padding: 0.375rem; border-radius: 12px; background: var(--card); box-shadow: var(--dialog-shadow); }
   .menu-popup:focus { outline: none; }
   .toolbar .menu-popup { z-index: 20; top: calc(100% + 0.55rem); width: 15.75rem; min-width: 0; }
   .above .menu-popup { top: auto; bottom: calc(100% + 0.4rem); }

@@ -21,7 +21,7 @@
   --warn: #95610a;
   --danger: #b3261e;
   --shadow: 0 1px 2px rgba(20, 22, 25, 0.05), 0 12px 40px rgba(20, 22, 25, 0.1);
-  --dialog-shadow: 0 24px 72px rgba(20, 22, 25, 0.28);
+  --dialog-shadow: 0 0 0 1px var(--line), 0 6px 20px rgba(20, 22, 25, 0.12);
   --terminal: #10161b;
 
   /* Compatibility aliases used by feature dialogs. */
@@ -57,7 +57,7 @@
   --warn: #dda646;
   --danger: #e6867d;
   --shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 16px 48px rgba(0, 0, 0, 0.42);
-  --dialog-shadow: 0 24px 72px rgba(0, 0, 0, 0.52);
+  --dialog-shadow: 0 0 0 1px var(--line), 0 6px 20px rgba(0, 0, 0, 0.28);
   --terminal: #0d0f12;
 }
 
