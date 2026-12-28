@@ -390,6 +390,11 @@ class FortinetPlugin(TunnelPlugin):
     # ---------------------------------------------------------------- prepare
 
     async def prepare(self) -> None:
+        # openfortivpn takes the gateway by name, for TLS and the realm, and resolves
+        # it again on every attempt.
+        self.context.request_gateway_lookup(
+            str(self.context.config.require_option("gateway"))
+        )
         _ensure_ppp_device()
         if self.context.config.authentication is AuthMethod.SAML:
             # Declared before the firewall is rendered, so the inbound hole for the

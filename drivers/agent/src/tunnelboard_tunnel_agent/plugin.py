@@ -125,6 +125,18 @@ class PluginContext:
             raise ValueError("too many pre-tunnel DNS servers were requested")
         self.pre_tunnel_dns.append(normalized)
 
+    def request_gateway_lookup(self, gateway: str) -> None:
+        """Let a vendor client that dials its gateway by name resolve that name.
+
+        Docker's embedded resolver answers on loopback, which the kill switch always
+        allows. Podman's answers on the network gateway, which it blocks unless the
+        plugin asks for it here. A literal address needs no lookup and opens nothing.
+        """
+        try:
+            ipaddress.ip_address(gateway)
+        except ValueError:
+            self.request_pre_tunnel_dns(self.runtime_resolver)
+
 
 class TunnelPlugin:
     """Base class for a vendor implementation.

@@ -128,9 +128,10 @@ def resolve_endpoints(
 ) -> tuple[Endpoint, ...]:
     """Resolve the addresses the driver's kill switch may open a hole for.
 
-    The host does this so the container can install a default-deny policy before it
-    has any way to resolve a name. Without it the driver would need a pre-tunnel DNS
-    hole, which is a wider policy than it should ever run with.
+    The host does this so the container can install a default-deny policy before
+    anything in it resolves a name. A driver whose vendor client dials the gateway by
+    name may still ask the runtime's own resolver, but it can connect only to the
+    addresses approved here.
 
     Where the endpoint is read from is declared by the driver's profile format, not
     decided by its name here. An endpoint the profile names that does not carry the

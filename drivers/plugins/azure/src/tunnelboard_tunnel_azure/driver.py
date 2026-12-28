@@ -169,6 +169,8 @@ class AzurePlugin(TunnelPlugin):
         # Declared before the policy is rendered, so the inbound hole for the
         # sign-in redirect is in the very first ruleset rather than added later.
         self.context.request_inbound_port(REDIRECT_PORT)
+        # The generated OpenVPN configuration names the gateway by its FQDN.
+        self.context.request_gateway_lookup(self._profile.fqdn)
 
     def _entra_client(self, profile: profiles.AzureProfile) -> EntraClient:
         """Reach Entra through the addresses the host approved, when it named them.

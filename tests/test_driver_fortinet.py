@@ -617,6 +617,20 @@ class SignInFlowTest(unittest.IsolatedAsyncioTestCase):
         self.assertIs(driver._process.running, True)
         self.assertIsNone(driver._challenge)
 
+    async def test_a_named_gateway_may_be_resolved_before_the_tunnel(self):
+        for gateway, expected in (
+            ("vpn.example.com", ["192.0.2.1"]),
+            ("198.51.100.7", []),
+        ):
+            driver = plugin(options={"gateway": gateway})
+            driver.context.runtime_resolver = "192.0.2.1"
+            with self.subTest(gateway=gateway), patch(
+                "tunnelboard_tunnel_fortinet.driver._ensure_ppp_device"
+            ):
+                await driver.prepare()
+
+                self.assertEqual(driver.context.pre_tunnel_dns, expected)
+
     async def test_the_saml_callback_port_is_declared_as_an_inbound_hole(self):
         driver = plugin(authentication=AuthMethod.SAML, options={"sso_port": 8020})
         # The device node cannot be created in a test, so only the port declaration

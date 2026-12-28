@@ -757,6 +757,14 @@ class DriverIdentityEndpointTest(unittest.IsolatedAsyncioTestCase):
             await driver.prepare()
         return driver
 
+    async def test_the_gateway_name_may_be_resolved_before_the_tunnel(self):
+        driver = plugin()
+        driver.context.runtime_resolver = "192.0.2.1"
+        with patch.object(AzurePlugin, "_read_profile", return_value=azure_xml()):
+            await driver.prepare()
+
+        self.assertEqual(driver.context.pre_tunnel_dns, ["192.0.2.1"])
+
     async def test_renewal_dials_only_identity_addresses_on_the_token_port(self):
         dialled: list[tuple[str, int]] = []
 

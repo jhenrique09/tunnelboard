@@ -159,7 +159,14 @@ unclean stop the file can therefore still name the previous tunnel's nameservers
 which are unreachable before the tunnel exists. The agent writes the container
 runtime's resolver before the vendor client starts, and a plugin does the same before
 it relaunches a client that died. That resolver is Docker's embedded `127.0.0.11`, or
-the network gateway when nothing listens there, as on Podman. A restore that cannot write the file keeps its backup.
+the network gateway when nothing listens there, as on Podman. A restore that cannot
+write the file keeps its backup.
+
+The kill switch always allows loopback, so Docker's resolver is reachable before the
+tunnel exists, while Podman's is not. A plugin whose vendor client dials its gateway by
+name therefore calls `request_gateway_lookup` in `prepare`. That allows port 53 on the
+runtime's resolver only, and only while no tunnel interface is allowed. Fortinet and
+Azure need it; an OpenVPN profile already carries the address the host resolved.
 
 ## What every driver owes the host
 
