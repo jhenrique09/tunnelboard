@@ -141,6 +141,7 @@
                     now={dashboard.uptimeNow}
                     selected={dashboard.focusedVpn?.id === match.vpn.id}
                     runtimeAvailable={dashboard.containerRuntimeReady}
+                    routingAvailable={!dashboard.routingBlocksStart}
                     busy={dashboard.vpnActionBusy(match.vpn.id) || dashboard.organizationBusy}
                     cancelling={Boolean(dashboard.cancellingVpns[match.vpn.id])}
                     {actions}
@@ -182,13 +183,13 @@
               {#if group.key.startsWith('group:') && (countsFor(group.key).start || countsFor(group.key).stop || countsFor(group.key).restart)}
                 <span class="group-actions" role="group" aria-label={t('organization_group_actions', { group: group.label })}>
                   {#if countsFor(group.key).start}
-                    <button class="start" aria-label={t('organization_group_start_available', { group: group.label, count: countsFor(group.key).start })} title={t('organization_group_start_available', { group: group.label, count: countsFor(group.key).start })} disabled={!dashboard.containerRuntimeReady || dashboard.connectionActionsBusy} onclick={() => ongroupaction(group.label, 'start')}><Play size={13} /><span>{t('card_start')}</span><small>{countsFor(group.key).start}</small></button>
+                    <button class="start" aria-label={t('organization_group_start_available', { group: group.label, count: countsFor(group.key).start })} title={dashboard.routingBlocksStart ? t('error_host_routing_inactive') : t('organization_group_start_available', { group: group.label, count: countsFor(group.key).start })} disabled={!dashboard.containerRuntimeReady || dashboard.routingBlocksStart || dashboard.connectionActionsBusy} onclick={() => ongroupaction(group.label, 'start')}><Play size={13} /><span>{t('card_start')}</span><small>{countsFor(group.key).start}</small></button>
                   {/if}
                   {#if countsFor(group.key).stop}
                     <button aria-label={t('organization_group_stop_available', { group: group.label, count: countsFor(group.key).stop })} title={t('organization_group_stop_available', { group: group.label, count: countsFor(group.key).stop })} disabled={!dashboard.containerRuntimeReady || dashboard.connectionActionsBusy} onclick={() => ongroupaction(group.label, 'stop')}><Square size={12} /><span>{t('card_stop')}</span><small>{countsFor(group.key).stop}</small></button>
                   {/if}
                   {#if countsFor(group.key).restart}
-                    <button aria-label={t('organization_group_restart_available', { group: group.label, count: countsFor(group.key).restart })} title={t('organization_group_restart_available', { group: group.label, count: countsFor(group.key).restart })} disabled={!dashboard.containerRuntimeReady || dashboard.connectionActionsBusy} onclick={() => ongroupaction(group.label, 'restart')}><RotateCw size={13} /><span>{t('card_restart')}</span><small>{countsFor(group.key).restart}</small></button>
+                    <button aria-label={t('organization_group_restart_available', { group: group.label, count: countsFor(group.key).restart })} title={dashboard.routingBlocksStart ? t('error_host_routing_inactive') : t('organization_group_restart_available', { group: group.label, count: countsFor(group.key).restart })} disabled={!dashboard.containerRuntimeReady || dashboard.routingBlocksStart || dashboard.connectionActionsBusy} onclick={() => ongroupaction(group.label, 'restart')}><RotateCw size={13} /><span>{t('card_restart')}</span><small>{countsFor(group.key).restart}</small></button>
                   {/if}
                 </span>
               {/if}
@@ -201,6 +202,7 @@
                     now={dashboard.uptimeNow}
                     selected={dashboard.focusedVpn?.id === vpn.id}
                     runtimeAvailable={dashboard.containerRuntimeReady}
+                    routingAvailable={!dashboard.routingBlocksStart}
                     busy={dashboard.vpnActionBusy(vpn.id) || dashboard.organizationBusy}
                     cancelling={Boolean(dashboard.cancellingVpns[vpn.id])}
                     {actions}
@@ -220,6 +222,7 @@
       vpn={dashboard.focusedVpn}
       now={dashboard.uptimeNow}
       runtimeAvailable={dashboard.containerRuntimeReady}
+      routingAvailable={!dashboard.routingBlocksStart}
       busy={dashboard.vpnActionBusy(dashboard.focusedVpn.id)}
       cancelling={Boolean(dashboard.cancellingVpns[dashboard.focusedVpn.id])}
       checking={Boolean(dashboard.routeSyncChecking[dashboard.focusedVpn.id])}

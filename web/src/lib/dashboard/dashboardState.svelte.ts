@@ -25,6 +25,7 @@ import { needsRouteReview } from '#lib/routeSyncStatus.ts';
 
 export type WorkspaceTab = 'connections' | 'troubleshooting';
 
+const INACTIVE_ROUTING_STATES = new Set<HostTunProvider['state']>(['stopped', 'failed', 'outdated']);
 const ORGANIZATION_COLLAPSE_KEY = 'TUNNELBOARD_ORGANIZATION_COLLAPSE';
 
 export function serviceStateFrom(report: PrerequisiteReport | null): string {
@@ -102,6 +103,12 @@ export class DashboardState {
     this.prerequisites?.checks.find((check) => check.id === 'sing_box_service')?.details.service_state === 'outdated'
   );
   containerRuntimeReady = $derived(this.containerRuntime?.ready === true);
+  /** Installed host routing is not active, so the host refuses to start a connection. */
+  routingBlocksStart = $derived(
+    this.hostTun !== null &&
+      INACTIVE_ROUTING_STATES.has(this.hostTun.state) &&
+      this.hostTun.details?.operation_in_progress !== true
+  );
   routingResourcesReady = $derived(
     this.prerequisites?.checks.find((check) => check.id === 'routing_service_resources')?.status === 'ready'
   );

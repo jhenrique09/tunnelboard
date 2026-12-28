@@ -1213,5 +1213,8 @@
   "prerequisite_routes_not_checked": "Não foi possível comparar as rotas de VPN com as redes deste computador.",
   "prerequisite_networks_not_checked_remediation": "Confirme que nenhuma rede local se sobrepõe a ela e verifique novamente.",
   "page_service_certificate_left_trusted": "O serviço de roteamento foi removido, mas o certificado “TunnelBoard Local Unavailable Page” continua confiável neste computador. Remova-o no gerenciador de certificados do sistema.",
-  "page_service_removed": "Serviço de roteamento removido"
+  "page_service_removed": "Serviço de roteamento removido",
+  "error_host_routing_inactive": "O roteamento do host não está ativo. Inicie-o antes de iniciar uma conexão.",
+  "page_routing_inactive": "O roteamento do host não está ativo",
+  "page_routing_inactive_description": "Sem ele, os destinos das VPNs não abrem neste computador. Por isso, não é possível iniciar conexões."
 }

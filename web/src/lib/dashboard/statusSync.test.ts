@@ -106,6 +106,18 @@ describe('dashboard status refresh', () => {
     expect(state.hostTun?.state).toBe('stopped');
   });
 
+  it('blocks starting only while an installed routing service is not active', () => {
+    const state = new DashboardState();
+    expect(state.routingBlocksStart).toBe(false);
+    const blocked = (routing: string, details: Record<string, unknown> = {}) => {
+      state.hostTun = { state: routing, details } as unknown as HostTunProvider;
+      return state.routingBlocksStart;
+    };
+    expect(['stopped', 'failed', 'outdated'].map((routing) => blocked(routing))).toEqual([true, true, true]);
+    expect(['ready', 'missing', 'unsupported'].map((routing) => blocked(routing))).toEqual([false, false, false]);
+    expect(blocked('stopped', { operation_in_progress: true })).toBe(false);
+  });
+
   it('does nothing while refresh is suspended', async () => {
     const state = new DashboardState();
     state.statusRefreshSuspended = true;

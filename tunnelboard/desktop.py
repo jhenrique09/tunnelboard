@@ -29,7 +29,7 @@ from .desktop_clipboard import read_desktop_clipboard
 from .desktop_linux import LinuxDesktopWindow, linux_web_engine_version
 from .desktop_logging import desktop_output
 from .core import load_settings
-from .errors import TunnelBoardError
+from .errors import TunnelBoardError, operator_message_of
 from .localization import (
     effective_locale,
     localize,
@@ -1088,7 +1088,12 @@ class DesktopApplication:
                     if action in {"start", "restart"}:
                         self.desktop_scheduler(lambda: self._open_tray_connection(target))
             except (OSError, TunnelBoardError) as error:
-                detail = str(error)
+                reason = operator_message_of(error)
+                detail = (
+                    self._text(reason.code)
+                    if reason is not None and not reason.arguments
+                    else str(error)
+                )
                 self.desktop_scheduler(lambda: self._notify(self._text("app.name"), detail))
             except Exception:
                 traceback.print_exc()

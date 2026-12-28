@@ -357,5 +357,6 @@
   "tray.status.stopped": "Parada",
   "tray.status.unknown": "Desconhecida",
   "operation.service.probing": "Testando a disponibilidade do serviço favorito",
-  "error.operation_in_progress": "Outra operação ainda está em andamento. Aguarde a conclusão e tente novamente."
+  "error.operation_in_progress": "Outra operação ainda está em andamento. Aguarde a conclusão e tente novamente.",
+  "error.host_routing_inactive": "O roteamento do host não está ativo. Inicie-o antes de iniciar uma conexão."
 }

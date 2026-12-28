@@ -10,7 +10,9 @@ import json
 import tempfile
 import threading
 import unittest
+from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from httpx import ASGITransport, AsyncClient
@@ -31,6 +33,7 @@ from tunnelboard.credentials import (
 )
 from tunnelboard.core import parse_clients
 from tunnelboard.errors import TunnelBoardError
+from tunnelboard.host_tun import host_tun_provider
 from tunnelboard.localization import Message
 from tunnelboard.operations import OperationExecutor, OperationStore
 from tunnelboard.prerequisites import CheckResult, PrerequisiteReport
@@ -191,6 +194,12 @@ class DriverApiTestCase(unittest.IsolatedAsyncioTestCase):
             operation_executor=self.executor,
             # No real image is built in a test; the build path has its own.
             image_builder=lambda *_args, **_kwargs: None,
+            # The routing service of the machine running the tests must not decide.
+            host_tun_provider_factory=lambda settings: SimpleNamespace(
+                inspect=lambda: replace(
+                    host_tun_provider(settings).inspect(), state="missing"
+                )
+            ),
         )
         self.client = AsyncClient(
             transport=ASGITransport(app=app), base_url="http://127.0.0.1:8844"

@@ -891,6 +891,7 @@ class OnboardingApiTestCase(unittest.IsolatedAsyncioTestCase):
         empty["clients"] = []
         self.config.write_text(json.dumps(empty), encoding="utf-8")
         self.containers = FakeContainerService()
+        self.routing_state = "missing"
         self.executor = OperationExecutor(
             OperationStore(root / "data/tunnelboard.sqlite3"), max_workers=1
         )
@@ -905,6 +906,10 @@ class OnboardingApiTestCase(unittest.IsolatedAsyncioTestCase):
             operation_executor=self.executor,
             # No real image is built in a test; the build path has its own.
             image_builder=lambda *_args, **_kwargs: None,
+            # The routing service of the machine running the tests must not decide.
+            host_tun_provider_factory=lambda _settings: SimpleNamespace(
+                inspect=lambda: SimpleNamespace(state=self.routing_state)
+            ),
         )
         self.client = AsyncClient(
             transport=ASGITransport(app=app), base_url="http://127.0.0.1:8844"
@@ -1111,6 +1116,32 @@ class OnboardingApiTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(rejected.json()["code"], "prerequisite.runtime.unavailable")
         self.assertEqual(self.containers.calls, [])
         self.assertEqual(json.loads(self.config.read_text())["clients"], [])
+
+    async def test_inactive_routing_refuses_to_start_a_connection_before_queueing(self):
+        self.config.write_text(json.dumps(configuration()), encoding="utf-8")
+        for state in ("stopped", "failed", "outdated"):
+            self.routing_state = state
+            for action in ("start", "restart"):
+                with self.subTest(state=state, action=action):
+                    response = await self.client.post(
+                        f"/api/v1/vpns/alpha/{action}", headers=self.headers
+                    )
+                    self.assertEqual(response.status_code, 400)
+                    self.assertEqual(
+                        response.json()["code"], "error.host_routing_inactive"
+                    )
+        self.assertEqual(self.containers.calls, [])
+
+        # Stopping is always possible, and a missing service only leaves SOCKS5.
+        self.assertEqual(
+            (await self.client.post("/api/v1/vpns/alpha/stop", headers=self.headers)).status_code,
+            202,
+        )
+        self.routing_state = "missing"
+        self.assertEqual(
+            (await self.client.post("/api/v1/vpns/alpha/start", headers=self.headers)).status_code,
+            202,
+        )
 
     async def test_stopped_runtime_rejects_container_mutations_before_queueing(self):
         self.config.write_text(json.dumps(configuration()), encoding="utf-8")

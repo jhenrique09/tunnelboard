@@ -21,7 +21,7 @@ const vpn = (status: VpnStatus, options: Partial<VpnSummary> = {}) => ({
   ...options
 }) as unknown as VpnSummary;
 
-const ready = { runtimeAvailable: true, busy: false, cancelling: false };
+const ready = { runtimeAvailable: true, routingAvailable: true, busy: false, cancelling: false };
 const ids = (target: VpnSummary, availability = ready) => connectionCommands(target, availability).map((command) => command.id);
 
 describe('connection commands', () => {
@@ -86,6 +86,19 @@ describe('connection commands', () => {
     const offline = connectionCommands(target, { ...ready, runtimeAvailable: false });
     expect(offline.filter((command) => command.enabled).map((command) => command.id)).toEqual(['favorite', 'group']);
     expect(connectionCommands(target, { ...ready, busy: true }).some((command) => command.enabled)).toBe(false);
+  });
+
+  it('explain why a connection cannot start while host routing is not active', () => {
+    const unrouted = { ...ready, routingAvailable: false };
+    const start = connectionCommands(vpn('stopped', { container_identity: 'ours' }), unrouted)
+      .find((command) => command.id === 'start');
+    expect(start?.enabled).toBe(false);
+    expect(start?.disabledReason).toBeTruthy();
+    const running = connectionCommands(
+      vpn('connected', { container_identity: 'ours', container_running: true }), unrouted
+    );
+    expect(running.find((command) => command.id === 'restart')?.enabled).toBe(false);
+    expect(running.find((command) => command.id === 'stop')?.enabled).toBe(true);
   });
 
   it('run through the typed connection actions', () => {

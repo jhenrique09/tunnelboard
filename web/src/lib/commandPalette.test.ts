@@ -27,7 +27,7 @@ const vpn = (name: string, status: VpnStatus, options: Partial<VpnSummary> = {})
   ...options
 }) as unknown as VpnSummary;
 
-const ready: LifecycleAvailability = { runtimeAvailable: true, busy: false, cancelling: false };
+const ready: LifecycleAvailability = { runtimeAvailable: true, routingAvailable: true, busy: false, cancelling: false };
 
 function input(overrides: Partial<PaletteInput> = {}): PaletteInput {
   return {

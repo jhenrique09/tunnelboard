@@ -126,6 +126,7 @@ const structuredMessages: Record<string, MessageId> = {
   'error.route_review_stale': 'error_route_review_stale',
   'error.runtime_rootless_machine': 'error_runtime_rootless_machine',
   'error.runtime_rootless': 'error_runtime_rootless',
+  'error.host_routing_inactive': 'error_host_routing_inactive',
   'error.podman_machine_unavailable': 'error_podman_machine_unavailable',
   'error.podman_rootful_failed': 'error_podman_rootful_failed',
   'operation.podman.stopping_connections': 'operation_podman_stopping_connections',

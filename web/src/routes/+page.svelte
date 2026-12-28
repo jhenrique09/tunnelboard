@@ -351,6 +351,21 @@
             </button>
           </div>
         {/if}
+        {#if dashboard.routingBlocksStart && !dashboard.checking}
+          <div class="banner provider" role="status">
+            <div>
+              <strong>{t('page_routing_inactive')}</strong>
+              <p>{t('page_routing_inactive_description')}</p>
+            </div>
+            <button class="button" disabled={dashboard.connectionActionsBusy} onclick={() => routing.setupSingBoxService()}>
+              {dashboard.hostTun?.state === 'outdated'
+                ? t('prerequisite_update_service')
+                : dashboard.hostTun?.state === 'failed'
+                  ? t('prerequisite_repair_service')
+                  : t('prerequisite_start_routing')}
+            </button>
+          </div>
+        {/if}
         {#if !dashboard.routingHistoryAvailable}
           <div class="banner provider" role="status">
             <div>

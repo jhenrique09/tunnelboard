@@ -909,6 +909,55 @@ class TunnelBoardApplicationTestCase(unittest.TestCase):
         self.assertIsNone(application.unavailable_page)
         self.assertIsNone(application.unavailable_trust)
 
+    def test_starting_a_connection_needs_active_host_routing(self):
+        settings = SimpleNamespace()
+        state = "stopped"
+        application = TunnelBoardApplication(
+            self.config,
+            operation_executor=self.executor,
+            host_tun_provider_factory=lambda _settings: SimpleNamespace(
+                inspect=lambda: SimpleNamespace(state=state)
+            ),
+        )
+        for state in ("stopped", "failed", "outdated"):
+            with self.subTest(state=state), self.assertRaises(TunnelBoardError) as raised:
+                application.require_host_routing(settings)
+            self.assertEqual(
+                raised.exception.operator_message.code, "error.host_routing_inactive"
+            )
+        for state in ("ready", "missing", "unsupported"):
+            with self.subTest(state=state):
+                application.require_host_routing(settings)
+
+        # Routing that is starting with the application is not judged yet.
+        state = "stopped"
+        application._startup_routing_active = True
+        application.require_host_routing(settings)
+
+    def test_a_group_starts_only_with_active_host_routing(self):
+        calls = []
+        application = TunnelBoardApplication(
+            self.config,
+            operation_executor=self.executor,
+            host_tun_provider_factory=lambda _settings: SimpleNamespace(
+                inspect=lambda: SimpleNamespace(state="stopped")
+            ),
+        )
+        application.require_container_runtime = lambda _settings: None
+        application.group_operations = SimpleNamespace(
+            run=lambda _settings, _members, action, _update: calls.append(action) or {}
+        )
+        settings = SimpleNamespace(clients=(SimpleNamespace(name="customer-a", group="work"),))
+        with patch("tunnelboard.application.load_settings", return_value=settings):
+            for action in ("start", "restart"):
+                with self.subTest(action=action), self.assertRaises(TunnelBoardError):
+                    application.group_lifecycle("work", action)
+            application.group_lifecycle("work", "stop")
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline and self.executor.active():
+                time.sleep(0.01)
+        self.assertEqual(calls, ["stop"])
+
     def test_tray_activity_tracks_operations_and_pauses_for_sign_in(self):
         activity = []
         challenged = threading.Event()

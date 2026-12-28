@@ -10,7 +10,7 @@
   import FavoriteServiceDialog from './FavoriteServiceDialog.svelte';
   import { canCopyService, canOpenService, serviceAvailabilityMessage } from '#lib/favoriteServices.ts';
   import { needsResourceSetup } from '#lib/resourceSetup.ts';
-  import { currentLifecycleAction, lifecycleActionEnabled } from '#lib/lifecycleAction.ts';
+  import { currentLifecycleAction, lifecycleActionEnabled, needsHostRouting } from '#lib/lifecycleAction.ts';
   import { isVpnRoute, routeFilterAvailable, routesAreGrouped, visibleRouteGroups, type RouteGroupFilter as GroupFilter } from '#lib/routeGroups.ts';
   import RouteGroupFilter from './RouteGroupFilter.svelte';
   import type { RouteSyncMode } from '#lib/api/types.ts';
@@ -20,6 +20,7 @@
     vpn,
     now,
     runtimeAvailable = true,
+    routingAvailable = true,
     busy = false,
     cancelling = false,
     checking = false,
@@ -28,6 +29,7 @@
     vpn: VpnSummary;
     now: number;
     runtimeAvailable?: boolean;
+    routingAvailable?: boolean;
     busy?: boolean;
     cancelling?: boolean;
     checking?: boolean;
@@ -59,7 +61,10 @@
 
   const challenge = $derived(pendingOperatorSignIn(vpn));
   const lifecycle = $derived(currentLifecycleAction(vpn));
-  const lifecycleEnabled = $derived(lifecycleActionEnabled(lifecycle, { runtimeAvailable, busy, cancelling }));
+  const lifecycleEnabled = $derived(lifecycleActionEnabled(lifecycle, { runtimeAvailable, routingAvailable, busy, cancelling }));
+  const routingBlock = $derived(
+    !routingAvailable && needsHostRouting(lifecycle) ? t('error_host_routing_inactive') : undefined
+  );
 
   function uptime(timestamp: string | null): string {
     if (!timestamp) return '—';
@@ -106,13 +111,13 @@
         <button class="button" disabled={!lifecycleEnabled} onclick={() => actions.signIn(vpn)}>{lifecycle.challenge.gateway_certificate_sha256 ? t('card_review_certificate') : t('sign_in_action')}</button>
         <button class="button secondary" disabled={!lifecycleEnabled} onclick={() => actions.cancel(vpn)}><X size={15} /> {t('sign_in_cancel')}</button>
       {:else if lifecycle.kind === 'recreate'}
-        <button class="button" disabled={!lifecycleEnabled} onclick={() => actions.lifecycle(vpn, 'restart')}><RotateCw size={15} /> {t('card_recreate')}</button>
+        <button class="button" disabled={!lifecycleEnabled} title={routingBlock} onclick={() => actions.lifecycle(vpn, 'restart')}><RotateCw size={15} /> {t('card_recreate')}</button>
       {:else if lifecycle.kind === 'cancel'}
         <button class="button" disabled={!lifecycleEnabled} onclick={() => actions.cancel(vpn)}><Square size={14} /> {t('common_cancel')}</button>
       {:else if lifecycle.kind === 'stop'}
         <button class="button" disabled={!lifecycleEnabled} onclick={() => actions.lifecycle(vpn, 'stop')}><Square size={14} /> {t('card_stop')}</button>
       {:else if lifecycle.kind === 'start'}
-        <button class="button" disabled={!lifecycleEnabled} onclick={() => actions.lifecycle(vpn, 'start')}><Play size={15} /> {t('card_start')}</button>
+        <button class="button" disabled={!lifecycleEnabled} title={routingBlock} onclick={() => actions.lifecycle(vpn, 'start')}><Play size={15} /> {t('card_start')}</button>
       {/if}
     </div>
   {/if}

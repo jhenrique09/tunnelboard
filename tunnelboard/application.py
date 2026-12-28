@@ -126,6 +126,8 @@ CONNECTION_MONITOR_INTERVAL_SECONDS = 3.0
 # How long startup waits for an installed routing service that is not answering yet.
 STARTUP_SERVICE_WAIT_SECONDS = 15.0
 STARTUP_SERVICE_POLL_SECONDS = 0.25
+# An installed routing service in one of these states routes nothing.
+INACTIVE_ROUTING_STATES = frozenset({"stopped", "failed", "outdated"})
 # How long an operation waits for startup routing before it goes on regardless.
 STARTUP_ROUTING_WAIT_SECONDS = 60.0
 # How long a sign-in the operator asked to save waits for its connection to come up.
@@ -1580,8 +1582,13 @@ class TunnelBoardApplication:
         if not members:
             raise TunnelBoardError("unknown or empty group")
         self.require_container_runtime(settings)
+        starts = action in {"start", "restart"}
+        if starts:
+            self.require_host_routing(settings)
 
         def work(update):
+            if starts:
+                self.require_host_routing(settings)
             return self.group_operations.run(settings, members, action, update)
 
         return {
@@ -1618,6 +1625,26 @@ class TunnelBoardApplication:
         availability = self.containers.runtime_availability(settings)
         if not availability.ready:
             raise ContainerRuntimeUnavailableError(availability)
+
+    def require_host_routing(self, settings) -> None:
+        """Refuse to start a connection while installed host routing is not active.
+
+        The tunnel would come up and read as connected, but none of its destinations
+        would open on this computer. Without an installed service the connection still
+        serves its local SOCKS5 endpoint, so that case is not refused. Routing that is
+        starting with the application is not judged; the operation waits for it and
+        asks again.
+        """
+        with self._startup_routing_condition:
+            if self._startup_routing_active:
+                return
+        provider = self.host_tun_provider_factory(settings)
+        if provider is None or provider.inspect().state not in INACTIVE_ROUTING_STATES:
+            return
+        raise TunnelBoardError(
+            "host routing is not active; start it before starting a connection",
+            operator_message=Message("error.host_routing_inactive", {}),
+        )
 
     def compose_logs(self, client: str, tail: int = DEFAULT_LOG_TAIL):
         if not 1 <= tail <= MAX_LOG_TAIL:
@@ -2207,10 +2234,15 @@ class TunnelBoardApplication:
             raise TunnelBoardError(f"unknown lifecycle action: {action}")
         settings, selected = self.selected_client(client_name)
         self.require_container_runtime(settings)
+        starts = action in {"start", "restart"}
+        if starts:
+            self.require_host_routing(settings)
 
         def work(update):
             # The connection may have changed between the request and this worker.
             settings, selected = self.selected_client(client_name)
+            if starts:
+                self.require_host_routing(settings)
             if action == "start":
                 self._set_connection_expected(selected.name, True)
                 self._start_existing_connection(settings, selected, update)
@@ -2229,6 +2261,7 @@ class TunnelBoardApplication:
             elif action == "test":
                 started_for_test = not self.containers.is_running(settings, selected)
                 if started_for_test:
+                    self.require_host_routing(settings)
                     self._set_connection_expected(selected.name, True)
                     self.image_builder(settings, selected, update)
                     update("starting_container", "operation.container.starting")

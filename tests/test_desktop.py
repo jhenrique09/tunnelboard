@@ -29,6 +29,7 @@ from tunnelboard.desktop import (
 )
 from tunnelboard.desktop_logging import desktop_output
 from tunnelboard.errors import TunnelBoardError
+from tunnelboard.localization import Message
 
 
 class Event:
@@ -1239,6 +1240,28 @@ class DesktopApplicationTestCase(unittest.TestCase):
         self.assertEqual(len(background), 1)
         background[0]()
         self.assertEqual(calls, [("customer-a", "stop")])
+
+    def test_a_refused_tray_action_notifies_the_localized_reason(self):
+        application, _webview = self.application()
+        notices = []
+        application.tray_action_runner = lambda run: run()
+        application.desktop_scheduler = lambda run: run()
+        application._notify = lambda title, body: notices.append(body)
+
+        def refuse(_target, _action):
+            raise TunnelBoardError(
+                "internal detail",
+                operator_message=Message("error.host_routing_inactive", {}),
+            )
+
+        application.application = SimpleNamespace(
+            lifecycle=refuse,
+            application_preferences=lambda: {"locale": "pt-BR"},
+        )
+        application._run_tray_connection_action("customer-a", "start")
+
+        self.assertEqual(len(notices), 1)
+        self.assertIn("roteamento", notices[0])
 
     def test_non_loopback_dev_origin_is_refused(self):
         with self.assertRaisesRegex(TunnelBoardError, "loopback HTTP origin"):

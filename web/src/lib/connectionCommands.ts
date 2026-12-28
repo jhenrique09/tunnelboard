@@ -51,7 +51,8 @@ export interface ConnectionCommand {
  * disabled when their presence explains something (edit, debug, restart).
  */
 export function connectionCommands(vpn: VpnSummary, availability: LifecycleAvailability): ConnectionCommand[] {
-  const { runtimeAvailable, busy } = availability;
+  const { runtimeAvailable, routingAvailable, busy } = availability;
+  const routingReason = routingAvailable ? undefined : t('error_host_routing_inactive');
   const commands: ConnectionCommand[] = [];
   const add = (command: Omit<ConnectionCommand, 'danger'> & { danger?: boolean }) =>
     commands.push({ danger: false, ...command });
@@ -70,7 +71,7 @@ export function connectionCommands(vpn: VpnSummary, availability: LifecycleAvail
       add({ id: 'cancel-sign-in', section: 'lifecycle', label: t('sign_in_cancel'), enabled: lifecycleEnabled, run: (actions, target) => actions.cancel(target) });
       break;
     case 'recreate':
-      add({ id: 'recreate', section: 'lifecycle', label: t('card_recreate'), enabled: lifecycleEnabled, run: (actions, target) => actions.lifecycle(target, 'restart') });
+      add({ id: 'recreate', section: 'lifecycle', label: t('card_recreate'), enabled: lifecycleEnabled, disabledReason: routingReason, run: (actions, target) => actions.lifecycle(target, 'restart') });
       break;
     case 'cancel':
       add({ id: 'cancel', section: 'lifecycle', label: t('common_cancel'), enabled: lifecycleEnabled, run: (actions, target) => actions.cancel(target) });
@@ -79,7 +80,7 @@ export function connectionCommands(vpn: VpnSummary, availability: LifecycleAvail
       add({ id: 'stop', section: 'lifecycle', label: t('card_stop'), enabled: lifecycleEnabled, run: (actions, target) => actions.lifecycle(target, 'stop') });
       break;
     case 'start':
-      add({ id: 'start', section: 'lifecycle', label: t('card_start'), enabled: lifecycleEnabled, run: (actions, target) => actions.lifecycle(target, 'start') });
+      add({ id: 'start', section: 'lifecycle', label: t('card_start'), enabled: lifecycleEnabled, disabledReason: routingReason, run: (actions, target) => actions.lifecycle(target, 'start') });
       break;
   }
   // Recreating is a restart already; offering both would list one action twice.
@@ -88,8 +89,8 @@ export function connectionCommands(vpn: VpnSummary, availability: LifecycleAvail
       id: 'restart',
       section: 'lifecycle',
       label: t('card_restart'),
-      enabled: runtimeAvailable && !busy && canRestart(vpn),
-      disabledReason: canRestart(vpn) ? undefined : t('card_restart_running_only'),
+      enabled: runtimeAvailable && routingAvailable && !busy && canRestart(vpn),
+      disabledReason: canRestart(vpn) ? routingReason : t('card_restart_running_only'),
       run: (actions, target) => actions.lifecycle(target, 'restart')
     });
   }

@@ -409,6 +409,12 @@ desktop application does when it starts. Routes therefore never outlive the
 application that shows them. Install this update explicitly through the
 application.
 
+While an installed routing service is stopped, failed or outdated, the application
+refuses to start or restart a connection: the tunnel would read as connected although
+none of its destinations opens on the host. The Connections tab says so and offers to
+start, repair or update the service. Without an installed service, connections still
+start and serve their local SOCKS5 endpoints.
+
 Quitting the desktop application stops every running connection and then host
 routing, however it quits: the tray's only exit item, Stop all connections and quit;
 the application menu or the Dock; or closing the window while the tray is off.

@@ -1213,5 +1213,8 @@
   "prerequisite_routes_not_checked": "VPN routes could not be compared with this computer's networks.",
   "prerequisite_networks_not_checked_remediation": "Confirm that no local network overlaps it, then check again.",
   "page_service_certificate_left_trusted": "The routing service was removed, but the certificate “TunnelBoard Local Unavailable Page” is still trusted on this computer. Remove it in the system's certificate manager.",
-  "page_service_removed": "Routing service removed"
+  "page_service_removed": "Routing service removed",
+  "error_host_routing_inactive": "Host routing is not active. Start it before starting a connection.",
+  "page_routing_inactive": "Host routing is not active",
+  "page_routing_inactive_description": "VPN destinations do not open on this computer without it, so connections cannot be started."
 }

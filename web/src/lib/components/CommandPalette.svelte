@@ -44,6 +44,7 @@
           detailsLabel: t('palette_show_details'),
           availability: (vpn: VpnSummary) => ({
             runtimeAvailable: dashboard.containerRuntimeReady,
+            routingAvailable: !dashboard.routingBlocksStart,
             busy: dashboard.vpnActionBusy(vpn.id) || dashboard.organizationBusy,
             cancelling: Boolean(dashboard.cancellingVpns[vpn.id])
           }),

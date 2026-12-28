@@ -51,7 +51,7 @@ describe('current lifecycle action', () => {
 });
 
 describe('lifecycle action availability', () => {
-  const ready = { runtimeAvailable: true, busy: false, cancelling: false };
+  const ready = { runtimeAvailable: true, routingAvailable: true, busy: false, cancelling: false };
   const kinds: LifecycleChoice[] = [
     { kind: 'start' },
     { kind: 'stop' },
@@ -59,6 +59,13 @@ describe('lifecycle action availability', () => {
     { kind: 'cancel' },
     { kind: 'sign-in', challenge }
   ];
+
+  it('starts nothing while host routing is not active, but still ends what runs', () => {
+    const enabled = kinds
+      .filter((choice) => lifecycleActionEnabled(choice, { ...ready, routingAvailable: false }))
+      .map((choice) => choice.kind);
+    expect(enabled).toEqual(['stop', 'cancel', 'sign-in']);
+  });
 
   it('needs the container runtime for every action', () => {
     for (const choice of kinds) {

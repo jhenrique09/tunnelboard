@@ -15,7 +15,7 @@
   } from '#lib/vpnTypes.ts';
   import { formatMessage, formatRelativeDuration, t, type MessageId } from '#lib/i18n.ts';
   import { statusPresentation } from '#lib/statusPresentation.ts';
-  import { currentLifecycleAction, lifecycleActionEnabled } from '#lib/lifecycleAction.ts';
+  import { currentLifecycleAction, lifecycleActionEnabled, needsHostRouting } from '#lib/lifecycleAction.ts';
   import { connectionCommands, type ConnectionCommandId } from '#lib/connectionCommands.ts';
   import { routeUpdateMark } from '#lib/routeSyncStatus.ts';
   import StatusIndicator from './StatusIndicator.svelte';
@@ -27,6 +27,7 @@
     now,
     selected = false,
     runtimeAvailable = true,
+    routingAvailable = true,
     busy = false,
     cancelling = false,
     actions
@@ -35,6 +36,7 @@
     now: number;
     selected?: boolean;
     runtimeAvailable?: boolean;
+    routingAvailable?: boolean;
     busy?: boolean;
     cancelling?: boolean;
     actions: ConnectionActions;
@@ -52,14 +54,17 @@
   const operatorChallenge = $derived(pendingOperatorSignIn(vpn));
   const indicator = $derived(statusPresentation(vpn, runtimeAvailable));
   const lifecycle = $derived(currentLifecycleAction(vpn));
-  const lifecycleEnabled = $derived(lifecycleActionEnabled(lifecycle, { runtimeAvailable, busy, cancelling }));
+  const lifecycleEnabled = $derived(lifecycleActionEnabled(lifecycle, { runtimeAvailable, routingAvailable, busy, cancelling }));
+  const routingBlock = $derived(
+    !routingAvailable && needsHostRouting(lifecycle) ? t('error_host_routing_inactive') : undefined
+  );
   const commandIcons: Record<ConnectionCommandId, typeof Play> = {
     'sign-in': KeyRound, 'cancel-sign-in': X, recreate: RotateCw, cancel: Square, stop: Square, start: Play,
     restart: RotateCw, 'finish-setup': Wrench, edit: Pencil, favorite: Star, group: FolderPlus,
     logs: FileText, debug: Stethoscope, 'remove-container': PackageX, 'remove-connection': Trash
   };
   const menuCommands = $derived(
-    connectionCommands(vpn, { runtimeAvailable, busy, cancelling }).map((command) => ({ ...command, icon: commandIcons[command.id] }))
+    connectionCommands(vpn, { runtimeAvailable, routingAvailable, busy, cancelling }).map((command) => ({ ...command, icon: commandIcons[command.id] }))
   );
 
   function elapsed(timestamp: string | null): string {
@@ -137,13 +142,13 @@
           onclick={() => actions.cancel(vpn)}
         ><X size={15} /></button>
       {:else if lifecycle.kind === 'recreate'}
-        <button class="primary-action" disabled={!lifecycleEnabled} onclick={() => actions.lifecycle(vpn, 'restart')}><RotateCw size={14} /> {t('card_recreate')}</button>
+        <button class="primary-action" disabled={!lifecycleEnabled} title={routingBlock} onclick={() => actions.lifecycle(vpn, 'restart')}><RotateCw size={14} /> {t('card_recreate')}</button>
       {:else if lifecycle.kind === 'cancel'}
         <button class="primary-action" disabled={!lifecycleEnabled} onclick={() => actions.cancel(vpn)}><Square size={13} /> {t('common_cancel')}</button>
       {:else if lifecycle.kind === 'stop'}
         <button class="primary-action" disabled={!lifecycleEnabled} onclick={() => actions.lifecycle(vpn, 'stop')}><Square size={13} /> {t('card_stop')}</button>
       {:else if lifecycle.kind === 'start'}
-        <button class="primary-action" disabled={!lifecycleEnabled} onclick={() => actions.lifecycle(vpn, 'start')}><Play size={14} /> {t('card_start')}</button>
+        <button class="primary-action" disabled={!lifecycleEnabled} title={routingBlock} onclick={() => actions.lifecycle(vpn, 'start')}><Play size={14} /> {t('card_start')}</button>
       {:else}
         <button class="primary-action" disabled>{t(statusMessages[vpn.status] ?? 'status_unknown')}</button>
       {/if}
