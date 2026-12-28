@@ -157,7 +157,7 @@ every connection is its own Compose project with its own bridge network, and on
 Linux the second one used to take `172.19.0.1`, the previous default. A
 configuration that already exists keeps its address; change it only if it
 overlaps a local network. The prerequisite check compares it with the host's
-networks on macOS and Linux, and reports it as not checked on Windows.
+networks; on Windows it compares IPv4 networks only.
 Internal DNS is sent over TCP through the same client SOCKS5 outbound. Public
 gateway and authentication endpoints receive exact direct bootstrap rules so a
 wildcard route cannot capture the connection that must establish the tunnel.

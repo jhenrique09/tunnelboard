@@ -44,8 +44,8 @@ export function prerequisiteCheckMessage(check: CheckResult, routeOverlapCount: 
       : t('prerequisite_routing_resources_missing');
   }
   if (check.id === 'tun_network') {
-    // Windows, or a host without its listing tool, cannot compare networks: that
-    // is "not checked", never a conflict.
+    // A host without its listing tool cannot compare networks: that is "not
+    // checked", never a conflict.
     if (check.status === 'not_checked') return t('prerequisite_tun_not_checked');
     return check.status === 'ready'
       ? t('prerequisite_tun_ready')

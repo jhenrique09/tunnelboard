@@ -350,6 +350,36 @@ class PrerequisiteTestCase(unittest.TestCase):
         self.assertIn(ipaddress.ip_network("10.8.0.1/32"), networks)
         self.assertIn(ipaddress.ip_network("127.0.0.0/8"), networks)
 
+    def test_windows_interfaces_are_listed_in_any_display_language(self):
+        from tunnelboard import core
+
+        netsh = (
+            '\nConfigura\ufffd\ufffdo da interface "tunnelboard0"\n'
+            "    Endere\ufffdo IP:                           172.16.255.253\n"
+            "    Prefixo de Sub-rede:        172.16.255.252/30 (m\ufffdscara 255.255.255.252)\n"
+            '\nConfiguration for interface "Wi-Fi"\n'
+            "    DHCP enabled:                         Yes\n"
+            "    IP Address:                           192.0.2.174\n"
+            "    Subnet Prefix:                        192.0.2.0/24 (mask 255.255.255.0)\n"
+            "    Default Gateway:                      192.0.2.1\n"
+            '\nConfiguration for interface "vEthernet (WSL (Hyper-V firewall))"\n'
+            "    Subnet Prefix:                        172.29.48.0/20 (mask 255.255.240.0)\n"
+        )
+        with (
+            patch("tunnelboard.core.platform.system", return_value="Windows"),
+            patch("tunnelboard.core.shutil.which", return_value="netsh"),
+            patch(
+                "tunnelboard.core.run_process",
+                return_value=subprocess.CompletedProcess([], 0, netsh, ""),
+            ),
+        ):
+            self.assertTrue(core.interface_networks_inspectable())
+            networks = core.local_interface_networks()
+        self.assertEqual(
+            networks,
+            (ipaddress.ip_network("192.0.2.0/24"), ipaddress.ip_network("172.29.48.0/20")),
+        )
+
     def test_fixed_and_range_routes_warn_when_they_overlap_a_local_network(self):
         runtime = RuntimeAdapter("docker", "docker", "orbstack", "28", "28", "2")
         runner = RecordingRunner()

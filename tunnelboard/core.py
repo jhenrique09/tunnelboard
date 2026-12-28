@@ -2494,7 +2494,7 @@ def validate_host(settings: Settings, generated_config: Path) -> None:
 def interface_networks_inspectable() -> bool:
     """Whether `local_interface_networks` can list this host's networks.
 
-    It cannot on Windows, or without `ip` on Linux or `ifconfig` on macOS; an
+    It cannot without `ip` on Linux, `ifconfig` on macOS or `netsh` on Windows; an
     empty answer there means "not inspected", never "no networks".
     """
     system = platform.system()
@@ -2502,7 +2502,28 @@ def interface_networks_inspectable() -> bool:
         return shutil.which("ip") is not None
     if system == "Darwin":
         return shutil.which("ifconfig") is not None
+    if system == "Windows":
+        return shutil.which("netsh") is not None
     return False
+
+
+def windows_interface_networks(output: str) -> tuple[ipaddress.IPv4Network, ...]:
+    """The networks in `netsh interface ipv4 show addresses`.
+
+    Its labels follow the Windows language, so only the shape is read: an interface
+    name in quotes on an unindented line, then a CIDR value on an indented one.
+    """
+    networks: list[ipaddress.IPv4Network] = []
+    interface = ""
+    for line in output.splitlines():
+        if line and not line[0].isspace():
+            name = re.search(r'"(.*)"', line)
+            interface = name.group(1) if name else ""
+            continue
+        prefix = re.search(r":\s*(\d+(?:\.\d+){3}/\d+)(?:\s|$)", line)
+        if prefix and interface != "tunnelboard0":
+            networks.append(ipaddress.IPv4Network(prefix.group(1), strict=False))
+    return tuple(networks)
 
 
 def local_interface_networks() -> tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...]:
@@ -2544,6 +2565,13 @@ def local_interface_networks() -> tuple[ipaddress.IPv4Network | ipaddress.IPv6Ne
             match6 = re.search(r"\binet6\s+([^%\s]+)(?:%\S+)?\s+prefixlen\s+(\d+)", line)
             if match6:
                 networks.append(ipaddress.ip_interface(f"{match6.group(1)}/{match6.group(2)}").network)
+    elif system == "Windows" and shutil.which("netsh"):
+        result = run_process(
+            ["netsh", "interface", "ipv4", "show", "addresses"],
+            capture=True,
+            timeout=LOCAL_QUERY_TIMEOUT,
+        )
+        networks.extend(windows_interface_networks(result.stdout))
     return tuple(networks)
 
 
@@ -2578,6 +2606,8 @@ def run_process(
             list(arguments),
             check=check,
             text=True,
+            # Windows tools answer in the console code page, not the one Python assumes.
+            errors="replace",
             stdout=subprocess.PIPE if capture else None,
             stderr=subprocess.PIPE if capture else None,
             timeout=timeout,
