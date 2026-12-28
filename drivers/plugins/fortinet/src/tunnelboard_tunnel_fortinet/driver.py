@@ -132,12 +132,36 @@ _FAILURE_MARKERS: tuple[tuple[str, ErrorCode, str], ...] = (
         "runtime, which is what is missing, rather than privileged mode",
     ),
     (
+        "couldn't set tty to ppp discipline",
+        ErrorCode.TUNNEL_SETUP_FAILED,
+        "the kernel refused PPP to the container; the ppp_async module must be loaded "
+        "on the machine that runs the containers",
+    ),
+    (
         "could not connect to gateway",
         ErrorCode.ENDPOINT_UNREACHABLE,
         "the gateway did not answer",
     ),
     ("could not resolve", ErrorCode.ENDPOINT_UNREACHABLE, "the gateway name did not resolve"),
 )
+
+
+# The steps between the sign-in and PPP. openfortivpn reports one that failed, waits
+# for its persistent interval and repeats all of them, so on its own the failure
+# looks like a negotiation that never ends.
+_STAGE_FAILURES: tuple[tuple[str, ErrorCode], ...] = (
+    ("error: getaddrinfo:", ErrorCode.ENDPOINT_UNREACHABLE),
+    ("error: connect:", ErrorCode.ENDPOINT_UNREACHABLE),
+    ("error: ssl_connect:", ErrorCode.ENDPOINT_UNREACHABLE),
+    ("error: vpn allocation request failed", ErrorCode.TUNNEL_SETUP_FAILED),
+    ("error: could not get vpn configuration", ErrorCode.TUNNEL_SETUP_FAILED),
+    ("error: could not start tunnel", ErrorCode.TUNNEL_SETUP_FAILED),
+    ("error: pppd:", ErrorCode.TUNNEL_SETUP_FAILED),
+)
+# One failure may be a passing network error, and giving up costs the operator
+# another browser sign-in.
+STAGE_FAILURE_LIMIT = 3
+MAX_REPORTED_ERRORS = 20
 
 
 def _fortinet_callback_response(response: bytes) -> bytes:
@@ -312,6 +336,8 @@ class FortinetPlugin(TunnelPlugin):
         self._username: str | None = None
         self._password: str | None = None
         self._recovery = SessionRecovery()
+        self._stage_failures = 0
+        self._reported_errors: set[str] = set()
 
     # ------------------------------------------------------------- validation
 
@@ -496,6 +522,29 @@ class FortinetPlugin(TunnelPlugin):
                     return
                 if self._failure is None or self._failure[0] is ErrorCode.ENDPOINT_UNREACHABLE:
                     self._failure = (code, message)
+                    self._report_once(message)
+                return
+        self._on_unexplained_error(line, lowered)
+
+    def _report_once(self, text: str) -> None:
+        """Log each distinct text once: a persistent client repeats its errors."""
+        if text in self._reported_errors or len(self._reported_errors) >= MAX_REPORTED_ERRORS:
+            return
+        self._reported_errors.add(text)
+        self.context.log(text)
+
+    def _on_unexplained_error(self, line: str, lowered: str) -> None:
+        """Keep the reason of an error no marker explains; the line is redacted."""
+        if not lowered.startswith("error: "):
+            return
+        self._report_once(f"{BINARY} reported: {line}")
+        if self._recovery.established or self._failure is not None:
+            return
+        for marker, code in _STAGE_FAILURES:
+            if lowered.startswith(marker):
+                self._stage_failures += 1
+                if self._stage_failures >= STAGE_FAILURE_LIMIT:
+                    self._failure = (code, line)
                 return
 
     def _on_raw_line(self, line: str) -> None:

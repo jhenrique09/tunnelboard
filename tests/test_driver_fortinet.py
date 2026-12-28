@@ -233,6 +233,39 @@ class OutputClassificationTest(unittest.TestCase):
         )
         self.assertEqual(failure[0], ErrorCode.CERTIFICATE_REJECTED)
 
+    def test_a_kernel_without_the_ppp_module_is_a_setup_failure(self):
+        failure = self.classify(
+            "Couldn't set tty to PPP discipline: Operation not permitted"
+        )
+        self.assertEqual(failure[0], ErrorCode.TUNNEL_SETUP_FAILED)
+        self.assertIn("ppp_async", failure[1])
+
+    def test_a_step_that_keeps_failing_before_ppp_ends_the_attempt_with_its_reason(self):
+        for line, code in (
+            ("ERROR: connect: Connection timed out", ErrorCode.ENDPOINT_UNREACHABLE),
+            ("ERROR: SSL_connect: error:0A000126", ErrorCode.ENDPOINT_UNREACHABLE),
+            (
+                "ERROR: VPN allocation request failed (Permission denied).",
+                ErrorCode.TUNNEL_SETUP_FAILED,
+            ),
+        ):
+            with self.subTest(line=line):
+                log = []
+                driver = FortinetPlugin(PluginContext(config=config(), log=log.append))
+                driver._on_line(line)
+                driver._on_line(line)
+                self.assertIsNone(driver._failure)
+                driver._on_line(line)
+                self.assertEqual(driver._failure, (code, line))
+                self.assertEqual(log, [f"openfortivpn reported: {line}"])
+
+    def test_an_established_session_keeps_retrying_through_the_same_errors(self):
+        driver = plugin()
+        driver._recovery.established = True
+        for _ in range(10):
+            driver._on_line("ERROR: connect: Network is unreachable")
+        self.assertIsNone(driver._failure)
+
     def test_an_unsupported_challenge_is_not_a_credential_rejection(self):
         driver = plugin()
         driver._on_line(
