@@ -5,6 +5,7 @@
   import { X } from '@lucide/svelte';
   import { TunnelBoardClient } from '#lib/api/client.ts';
   import type { AuthChallenge } from '#lib/api/types.ts';
+  import { createChallengeCountdown } from '#lib/challengeCountdown.svelte.ts';
   import { userFacingError } from '#lib/userError.ts';
   import {
     authPrompt,
@@ -44,20 +45,10 @@
   let remember = $state(true);
   const rememberable = $derived(canRememberSignIn(challenge));
 
-  // The driver reports how long its request still has, recomputed on every poll. This
-  // counts the seconds since that report so the window moves between polls, and the
-  // count resets whenever a fresh report arrives. At zero the request is gone: the
-  // link would be refused, so it is withdrawn rather than left there to be clicked.
-  let ticks = $state(0);
-  $effect(() => {
-    challenge.expires_in;
-    ticks = 0;
-  });
-  $effect(() => {
-    const tick = setInterval(() => ticks++, 1000);
-    return () => clearInterval(tick);
-  });
-  const remaining = $derived(Math.max(0, challenge.expires_in - ticks));
+  // At zero the request is gone: the link would be refused, so it is withdrawn rather
+  // than left there to be clicked.
+  const countdown = createChallengeCountdown(() => challenge);
+  const remaining = $derived(countdown.remaining);
   const lapsed = $derived(remaining <= 0);
   // Every field answered, and there is at least one to answer. A challenge with no
   // fields is completed in the browser; submitting an empty answer set is not a

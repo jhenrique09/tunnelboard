@@ -5,6 +5,7 @@
   import { X } from '@lucide/svelte';
   import { TunnelBoardClient } from '#lib/api/client.ts';
   import type { AuthChallenge } from '#lib/api/types.ts';
+  import { createChallengeCountdown } from '#lib/challengeCountdown.svelte.ts';
   import { formatCountdown } from '#lib/vpnTypes.ts';
   import { t } from '#lib/i18n.ts';
   import { userFacingError } from '#lib/userError.ts';
@@ -23,21 +24,12 @@
   let verified = $state(false);
   let submitting = $state(false);
   let error = $state('');
-  let ticks = $state(0);
 
   const digest = $derived(challenge.gateway_certificate_sha256 ?? '');
   const fingerprint = $derived(digest.match(/.{2}/g)?.join(':') ?? digest);
-  const remaining = $derived(Math.max(0, challenge.expires_in - ticks));
+  const countdown = createChallengeCountdown(() => challenge);
+  const remaining = $derived(countdown.remaining);
   const lapsed = $derived(remaining <= 0);
-
-  $effect(() => {
-    challenge.expires_in;
-    ticks = 0;
-  });
-  $effect(() => {
-    const tick = setInterval(() => ticks++, 1000);
-    return () => clearInterval(tick);
-  });
 
   async function confirm() {
     if (!verified || !digest || lapsed || submitting) return;
