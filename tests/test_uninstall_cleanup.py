@@ -15,7 +15,7 @@ from tunnelboard.desktop import main
 from tunnelboard.errors import TunnelBoardError
 from tunnelboard.images import record_store
 from tunnelboard.runtime import RuntimeAdapter
-from tunnelboard.uninstall_cleanup import cleanup_managed_runtime
+from tunnelboard.uninstall_cleanup import cleanup_managed_runtime, restore_user_path
 
 
 TRUSTED_IMAGE = "sha256:" + "a" * 64
@@ -54,6 +54,27 @@ def write_config(root: Path) -> None:
         ),
         encoding="utf-8",
     )
+
+
+class RestoreUserPathTestCase(unittest.TestCase):
+    def test_windows_cleanup_finds_programs_installed_for_the_user_alone(self):
+        environment = {"PATH": "C:\\Windows;C:\\Program Files\\Podman\\"}
+        restore_user_path(
+            environment,
+            system="Windows",
+            user_path=lambda: r"c:\program files\podman;C:\Users\operator\Compose;",
+        )
+        self.assertEqual(
+            environment["PATH"],
+            "C:\\Windows;C:\\Program Files\\Podman\\;C:\\Users\\operator\\Compose",
+        )
+
+    def test_other_systems_keep_their_path(self):
+        environment = {"PATH": "/usr/bin:/bin"}
+        restore_user_path(
+            environment, system="Linux", user_path=lambda: self.fail("must not be read")
+        )
+        self.assertEqual(environment, {"PATH": "/usr/bin:/bin"})
 
 
 class CleanupCommandTestCase(unittest.TestCase):

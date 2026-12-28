@@ -5,10 +5,12 @@
 
 from __future__ import annotations
 
+import os
+import platform
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Sequence
+from typing import Callable, MutableMapping, Sequence
 
 from .app_paths import ApplicationPaths
 from .core import driver_state_volume_name, load_settings, write_client_compose
@@ -43,6 +45,42 @@ class UninstallCleanupResult:
             "projects_removed": list(self.projects_removed),
             "failures": list(self.failures),
         }
+
+
+def _windows_user_path() -> str:
+    """The PATH entries Windows keeps for the current user."""
+    import winreg
+
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment") as key:
+            value, _kind = winreg.QueryValueEx(key, "Path")
+    except OSError:
+        return ""
+    return value if isinstance(value, str) else ""
+
+
+def restore_user_path(
+    environment: MutableMapping[str, str] = os.environ,
+    *,
+    system: str | None = None,
+    user_path: Callable[[], str] = _windows_user_path,
+) -> None:
+    """Give the Windows package cleanup the programs its user installed.
+
+    The Windows Installer service starts the cleanup as the user but with the
+    machine's own PATH, so a Compose provider installed for that user alone is not
+    found and nothing is removed. The machine's entries keep precedence.
+    """
+    if (system or platform.system()) != "Windows":
+        return
+    entries = [entry for entry in environment.get("PATH", "").split(";") if entry]
+    known = {entry.rstrip("\\").lower() for entry in entries}
+    for entry in os.path.expandvars(user_path()).split(";"):
+        normalized = entry.rstrip("\\").lower()
+        if normalized and normalized not in known:
+            known.add(normalized)
+            entries.append(entry)
+    environment["PATH"] = ";".join(entries)
 
 
 def run_command(arguments: Sequence[str]) -> subprocess.CompletedProcess[str]:

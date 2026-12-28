@@ -1411,8 +1411,9 @@ def main(arguments: list[str] | None = None) -> int:
         )
         with output:
             try:
-                from .uninstall_cleanup import cleanup_managed_runtime
+                from .uninstall_cleanup import cleanup_managed_runtime, restore_user_path
 
+                restore_user_path()
                 result = cleanup_managed_runtime(
                     paths,
                     config_path=options.config,
