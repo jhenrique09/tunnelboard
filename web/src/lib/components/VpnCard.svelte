@@ -126,26 +126,28 @@
   <div class="row-actions">
     <!-- Signing in and abandoning the attempt stay available while this connection's
          own start operation runs: that operation is what is waiting on them. -->
-    {#if lifecycle.kind === 'sign-in'}
-      <button class="primary-action" disabled={!lifecycleEnabled} onclick={() => actions.signIn(vpn)}>{lifecycle.challenge.gateway_certificate_sha256 ? t('card_review_certificate') : t('sign_in_action')}</button>
-      <button
-        class="cancel-action"
-        disabled={!lifecycleEnabled}
-        aria-label={t('sign_in_cancel')}
-        title={t('sign_in_cancel')}
-        onclick={() => actions.cancel(vpn)}
-      ><X size={15} /></button>
-    {:else if lifecycle.kind === 'recreate'}
-      <button class="primary-action" disabled={!lifecycleEnabled} onclick={() => actions.lifecycle(vpn, 'restart')}><RotateCw size={14} /> {t('card_recreate')}</button>
-    {:else if lifecycle.kind === 'cancel'}
-      <button class="primary-action" disabled={!lifecycleEnabled} onclick={() => actions.cancel(vpn)}><Square size={13} /> {t('common_cancel')}</button>
-    {:else if lifecycle.kind === 'stop'}
-      <button class="primary-action" disabled={!lifecycleEnabled} onclick={() => actions.lifecycle(vpn, 'stop')}><Square size={13} /> {t('card_stop')}</button>
-    {:else if lifecycle.kind === 'start'}
-      <button class="primary-action" disabled={!lifecycleEnabled} onclick={() => actions.lifecycle(vpn, 'start')}><Play size={14} /> {t('card_start')}</button>
-    {:else}
-      <button class="primary-action" disabled>{t(statusMessages[vpn.status] ?? 'status_unknown')}</button>
-    {/if}
+    <div class="lifecycle-actions">
+      {#if lifecycle.kind === 'sign-in'}
+        <button class="primary-action" disabled={!lifecycleEnabled} onclick={() => actions.signIn(vpn)}>{lifecycle.challenge.gateway_certificate_sha256 ? t('card_review_certificate') : t('sign_in_action')}</button>
+        <button
+          class="cancel-action"
+          disabled={!lifecycleEnabled}
+          aria-label={t('sign_in_cancel')}
+          title={t('sign_in_cancel')}
+          onclick={() => actions.cancel(vpn)}
+        ><X size={15} /></button>
+      {:else if lifecycle.kind === 'recreate'}
+        <button class="primary-action" disabled={!lifecycleEnabled} onclick={() => actions.lifecycle(vpn, 'restart')}><RotateCw size={14} /> {t('card_recreate')}</button>
+      {:else if lifecycle.kind === 'cancel'}
+        <button class="primary-action" disabled={!lifecycleEnabled} onclick={() => actions.cancel(vpn)}><Square size={13} /> {t('common_cancel')}</button>
+      {:else if lifecycle.kind === 'stop'}
+        <button class="primary-action" disabled={!lifecycleEnabled} onclick={() => actions.lifecycle(vpn, 'stop')}><Square size={13} /> {t('card_stop')}</button>
+      {:else if lifecycle.kind === 'start'}
+        <button class="primary-action" disabled={!lifecycleEnabled} onclick={() => actions.lifecycle(vpn, 'start')}><Play size={14} /> {t('card_start')}</button>
+      {:else}
+        <button class="primary-action" disabled>{t(statusMessages[vpn.status] ?? 'status_unknown')}</button>
+      {/if}
+    </div>
 
     <button
       class="route-action"
@@ -179,12 +181,12 @@
   /* One line per connection (decision I3): 44 px with 32 px controls. */
   /* A row is a subgrid of its list, so status, route state, and actions line up
      across rows. The list (ConnectionsWorkspace) owns the column sizes; the row
-     takes every column but the last for its selection button and the last for
-     its actions. */
+     takes every column but the last three for its selection button and those three
+     for its actions: lifecycle, routes, and menu. */
   article { position: relative; display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: center; row-gap: 0.75rem; min-height: 2.75rem; padding: 0.375rem 0.5rem 0.375rem 0.625rem; border-radius: 8px; background: transparent; }
   article:hover { background: var(--sunk); }
   article.selected { background: var(--card); box-shadow: 0 0 0 1px var(--line); }
-  .selection { display: grid; min-width: 0; grid-column: 1 / -2; grid-template-columns: subgrid; align-items: center; min-height: 2rem; padding: 0; border: 0; color: var(--ink); background: transparent; text-align: left; }
+  .selection { display: grid; min-width: 0; grid-column: 1 / -4; grid-template-columns: subgrid; align-items: center; min-height: 2rem; padding: 0; border: 0; color: var(--ink); background: transparent; text-align: left; }
   .identity { display: flex; min-width: 0; align-items: baseline; gap: 0.5rem; }
   /* The group and driver give way before the name does. */
   .name { min-width: 0; flex: 0 1 auto; overflow: hidden; font-size: 0.875rem; font-weight: 500; letter-spacing: -0.005em; text-overflow: ellipsis; white-space: nowrap; }
@@ -196,11 +198,15 @@
   .state-label.warning { color: var(--warn); }
   .state-label.danger { color: var(--danger); }
   .route-state { min-width: 0; overflow: hidden; color: var(--ink3); font-size: 0.75rem; text-overflow: ellipsis; white-space: nowrap; }
-  .row-actions { display: flex; grid-column: -2; align-items: center; justify-content: flex-end; gap: 0.25rem; }
+  .row-actions { display: grid; grid-column: -4 / -1; grid-template-columns: subgrid; align-items: center; column-gap: 0.25rem; }
+  /* Wide enough for every short label, and for Sign in with its cancel button, so a
+     row that changes its action does not move the other rows' buttons. */
+  .lifecycle-actions { display: flex; min-width: 6.625rem; gap: 0.25rem; }
+  .lifecycle-actions .primary-action { flex: 1; }
   .primary-action, .route-action { display: inline-flex; height: 2rem; align-items: center; justify-content: center; gap: 0.4rem; padding: 0 0.72rem; border: 1px solid var(--line2); border-radius: 8px; color: var(--ink); background: var(--card); font-size: 0.8rem; font-weight: 500; white-space: nowrap; }
   .primary-action:hover:not(:disabled), .route-action:hover:not(:disabled) { border-color: var(--ink3); }
   /* The route-update mark sits on the route action, so the row keeps its 44 px line and columns. */
-  .route-action { position: relative; }
+  .route-action { position: relative; grid-column: 2; }
   .route-update-mark { position: absolute; top: -3px; right: -3px; width: 8px; height: 8px; border: 2px solid var(--card); border-radius: 50%; background: var(--acc); }
   .route-update-mark.warning { background: var(--warn); }
   .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
@@ -217,5 +223,5 @@
   .menu-separator { height: 1px; margin: 0.2rem 0.35rem; background: var(--line); }
   .credential-warning { grid-column: 1 / -1; margin: 0; padding: 0.55rem 0.7rem; border-radius: 8px; color: var(--warn); background: var(--sunk); font-size: 0.76rem; line-height: 1.4; }
   @media (max-width: 760px) { .route-state { display: none; } }
-  @media (max-width: 520px) { article { padding-inline: 0.5rem; } .primary-action, .cancel-action { display: none; } .route-action { width: 2rem; padding: 0; } .route-action span:not(.route-update-mark) { display: none; } }
+  @media (max-width: 520px) { article { padding-inline: 0.5rem; } .lifecycle-actions { display: none; } .route-action { width: 2rem; padding: 0; } .route-action span:not(.route-update-mark) { display: none; } }
 </style>

@@ -288,18 +288,19 @@
   .group-name { min-width: 0; overflow: hidden; font-size: .84rem; font-weight: 600; letter-spacing: -.005em; text-overflow: ellipsis; }
   .group-count { display: inline-grid; min-width: 1.45rem; height: 1.35rem; padding: 0 .38rem; place-items: center; border: 1px solid var(--line); border-radius: 999px; color: var(--ink2); background: var(--card); font-size: .68rem; font-weight: 600; }
   /* Columns of every row in every group: status indicator, name with the free
-     space, status up to 16rem, route state up to 14rem, actions. A long status
-     is cut with an ellipsis and read in full from its tooltip or the details
-     panel; it never takes the name's space.
+     space, status up to 16rem, route state up to 14rem, and one for each of the
+     lifecycle, routes, and menu actions. A long status is cut with an ellipsis and
+     read in full from its tooltip or the details panel; it never takes the name's
+     space.
      Groups, their rows, and each VpnCard are subgrids, so the columns line up
      across the whole list. */
-  .groups { display: grid; grid-template-columns: auto minmax(0, 1fr) fit-content(16rem) fit-content(14rem) auto; column-gap: .75rem; }
+  .groups { display: grid; grid-template-columns: auto minmax(0, 1fr) fit-content(16rem) fit-content(14rem) auto auto auto; column-gap: .75rem; }
   .groups > *, .connection-group > h2, .search-result > small { grid-column: 1 / -1; }
   .connection-group, .rows, .search-result { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; }
   .rows { row-gap: 2px; }
   @media (max-width: 980px) { .connections-workspace { flex-direction: column; } }
   /* Matches VpnCard, which hides the route state below this width. */
-  @media (max-width: 760px) { .groups { grid-template-columns: auto minmax(0, 1fr) fit-content(12rem) auto; } }
+  @media (max-width: 760px) { .groups { grid-template-columns: auto minmax(0, 1fr) fit-content(12rem) auto auto auto; } }
   @media (max-width: 700px) { .connection-group > h2 { grid-template-columns: minmax(0, 1fr); gap: .25rem; } .group-actions { width: 100%; padding: .3rem .42rem 0; border-top: 1px solid var(--line); border-left: 0; } .connection-group > h2 .group-actions button { flex: 1; } }
   @media (max-width: 480px) { .connection-group > h2 .group-actions button > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; } }
   @media (max-width: 820px) { .organization-toolbar { grid-template-columns: minmax(0, 1fr); } .organization-toolbar-actions { width: 100%; justify-content: space-between; } .status-filters { flex: 1; } .status-filters button { min-width: 0; flex: 1; } }
