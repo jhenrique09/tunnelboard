@@ -799,7 +799,30 @@ class ContainerService:
         selected = tuple(settings.clients if clients is None else clients)
         if not selected:
             return ()
-        runtime = self.runtime_resolver(settings.container_runtime)
+        return self._running_names_with(
+            self.runtime_resolver(settings.container_runtime), selected
+        )
+
+    def observed_running_names(
+        self, settings: Settings, clients: Sequence[Client]
+    ) -> tuple[str, ...]:
+        """`running_names` for display, reusing the runtime the dashboard resolved.
+
+        Detecting the runtime takes several commands and dominates this call. Only
+        what the operator is shown may use it: whatever acts on the answer calls
+        `running_names`, which detects the runtime again.
+        """
+        selected = tuple(clients)
+        if not selected:
+            return ()
+        _availability, runtime = self._observation_runtime(settings)
+        if runtime is None:
+            return self.running_names(settings, selected)
+        return self._running_names_with(runtime, selected)
+
+    def _running_names_with(
+        self, runtime: RuntimeAdapter, selected: tuple[Client, ...]
+    ) -> tuple[str, ...]:
         names = {f"tunnelboard-{client.name}": client for client in selected}
         result = self.runner(runtime.inspect_many_command(tuple(names)))
         batch = parse_batch_inspection(result, tuple(names))
@@ -832,30 +855,7 @@ class ContainerService:
         for client in selected:
             self._invalidate_socks_probe(client)
             self.remove_diagnostic_containers(settings, client)
-        return self._running_names_with(
-            self.runtime_resolver(settings.container_runtime), selected
-        )
-
-    def observed_running_names(
-        self, settings: Settings, clients: Sequence[Client]
-    ) -> tuple[str, ...]:
-        """`running_names` for display, reusing the runtime the dashboard resolved.
-
-        Detecting the runtime takes several commands and dominates this call. Only
-        what the operator is shown may use it: whatever acts on the answer calls
-        `running_names`, which detects the runtime again.
-        """
-        selected = tuple(clients)
-        if not selected:
-            return ()
-        _availability, runtime = self._observation_runtime(settings)
-        if runtime is None:
-            return self.running_names(settings, selected)
-        return self._running_names_with(runtime, selected)
-
-    def _running_names_with(
-        self, runtime: RuntimeAdapter, selected: tuple[Client, ...]
-    ) -> tuple[str, ...]:
+        runtime = self.runtime_resolver(settings.container_runtime)
         names = tuple(f"tunnelboard-{client.name}" for client in selected)
         result = self.runner(runtime.stop_many_command(names))
         if result.returncode != 0:

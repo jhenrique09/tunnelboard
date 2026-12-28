@@ -8,8 +8,8 @@ import unittest
 from dataclasses import replace
 from datetime import timedelta, timezone
 from pathlib import Path
-from unittest.mock import patch
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from tunnelboard.containers import (
     ContainerInspectionError,
