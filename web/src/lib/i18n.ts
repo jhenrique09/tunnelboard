@@ -221,6 +221,15 @@ const structuredMessages: Record<string, MessageId> = {
   'diagnostics.stage.observed.unverified': 'diagnostics_stage_observed_unverified'
 };
 
+/** Structured messages worded differently for one item, and the argument that counts it. */
+const singularMessages: Record<string, { count: string; one: MessageId }> = {
+  'operation.routes.stopping_connections': { count: 'count', one: 'operation_routes_stopping_connections_one' },
+  'operation.routes.restarting_connections': { count: 'count', one: 'operation_routes_restarting_connections_one' },
+  'operation.routes.keeping_connections': { count: 'kept', one: 'operation_routes_keeping_connections_one' },
+  'operation.routes.verifying_kept_connections': { count: 'count', one: 'operation_routes_verifying_kept_connections_one' },
+  'operation.routes.restarting_unhealthy_connections': { count: 'count', one: 'operation_routes_restarting_unhealthy_connections_one' }
+};
+
 /** Whether the SPA has its own wording for a structured message code. */
 export function hasStructuredMessage(code: string | null | undefined): boolean {
   return typeof code === 'string' && Object.hasOwn(structuredMessages, code);
@@ -233,7 +242,10 @@ export function formatMessage(
   // A suppressed step has no wording on purpose; it must not fall through to the
   // generic error text that an unknown code produces.
   if (isSilentOperationStep(code)) return '';
-  const id = code ? structuredMessages[code] : undefined;
+  const singular = code ? singularMessages[code] : undefined;
+  const id = singular && Number(arguments_?.[singular.count]) === 1
+    ? singular.one
+    : code ? structuredMessages[code] : undefined;
   return id ? t(id, arguments_ ?? {}) : t('error_generic');
 }
 

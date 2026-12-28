@@ -244,6 +244,24 @@ describe('localized presentation helpers', () => {
     expect(formatMessage('operation.completed')).toBe('Operação concluída');
   });
 
+  it('words a route activation step for one connection', () => {
+    browserGlobals();
+    applyLocale('pt-BR');
+    const stopping = 'operation.routes.stopping_connections';
+    expect(formatMessage(stopping, { count: 1 })).toBe('Parando 1 conexão VPN ativa antes de ativar as rotas');
+    expect(formatMessage(stopping, { count: 2 })).toBe('Parando 2 conexões VPN ativas antes de ativar as rotas');
+    expect(formatMessage('operation.routes.keeping_connections', {
+      kept: 1, kept_names: 'customer-a', restarting: 2, restarting_names: 'customer-b, customer-c'
+    })).toBe('Mantendo 1 conexão VPN ativa (customer-a); reiniciando 2 (customer-b, customer-c)');
+  });
+
+  it('explains what to change for a rootless container engine', () => {
+    browserGlobals();
+    applyLocale('en');
+    expect(formatMessage('error.runtime_rootless_machine', { driver: 'Fortinet SSL VPN' }))
+      .toContain('podman machine set --rootful');
+  });
+
   it('localizes every uninstall preparation phase', () => {
     browserGlobals();
     applyLocale('pt-BR');
