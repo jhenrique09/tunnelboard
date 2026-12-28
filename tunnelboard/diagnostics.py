@@ -27,6 +27,7 @@ from urllib.parse import urlparse
 from .containers import ContainerService
 from .core import Client, Settings
 from .errors import TunnelBoardError
+from .process import hidden_window_options
 
 
 MAX_DIAGNOSTIC_OUTPUT = 128 * 1024
@@ -162,7 +163,10 @@ def run_binary(
     command = list(arguments)
     try:
         process = subprocess.Popen(
-            command, stdout=subprocess.PIPE, stderr=subprocess.PIPE
+            command,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            **hidden_window_options(),
         )
     except OSError as error:
         return subprocess.CompletedProcess(command, 127, b"", str(error).encode())

@@ -12,9 +12,10 @@ so no wrapper can wait on a command for ever by omission.
 from __future__ import annotations
 
 import os
+import platform
 import subprocess
 import sys
-from typing import MutableMapping, Sequence
+from typing import Any, MutableMapping, Sequence
 
 
 TIMEOUT_EXIT_CODE = 124
@@ -42,6 +43,26 @@ def restore_library_path(
         environment.pop("LD_LIBRARY_PATH", None)
 
 
+def hidden_window_options(
+    *,
+    captured: bool = True,
+    system: str | None = None,
+    frozen: bool | None = None,
+) -> dict[str, Any]:
+    """Subprocess options that keep Windows from opening a console for a command.
+
+    The packaged application has no console, so Windows gives each console program it
+    starts a new, visible one. The programs that command starts share its hidden
+    console. A command whose output is not captured writes to the operator's own
+    terminal, so from a source checkout it keeps that console.
+    """
+    if (system or platform.system()) != "Windows":
+        return {}
+    if not (captured or (bool(getattr(sys, "frozen", False)) if frozen is None else frozen)):
+        return {}
+    return {"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)}
+
+
 def run(
     arguments: Sequence[str],
     *,
@@ -65,6 +86,7 @@ def run(
             stderr=subprocess.PIPE,
             timeout=timeout,
             **options,
+            **hidden_window_options(),
         )
     except subprocess.TimeoutExpired:
         return subprocess.CompletedProcess(

@@ -31,6 +31,7 @@ from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 
 from .errors import TunnelBoardError
+from .process import hidden_window_options
 
 
 LEASE_TTL_SECONDS = 30
@@ -443,6 +444,7 @@ def _run(arguments: Sequence[str], **options: Any) -> subprocess.CompletedProces
         timeout=options.pop("timeout", 120),
         check=False,
         **options,
+        **hidden_window_options(),
     )
 
 

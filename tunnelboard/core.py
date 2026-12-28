@@ -69,6 +69,7 @@ from .runtime import (
 from .services import native_service_manager, uninstall_native_service
 from .singbox import PINNED_SING_BOX_VERSION
 from .app_paths import DEFAULT_PATHS
+from .process import hidden_window_options
 from .routing_service import verify_resources
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -2580,6 +2581,7 @@ def run_process(
             stdout=subprocess.PIPE if capture else None,
             stderr=subprocess.PIPE if capture else None,
             timeout=timeout,
+            **hidden_window_options(captured=capture),
         )
     except subprocess.TimeoutExpired as error:
         raise TunnelBoardError(

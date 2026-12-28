@@ -17,7 +17,15 @@ from unittest.mock import patch
 from tunnelboard.app_paths import ApplicationPaths, RuntimeEnvironment
 from tunnelboard.hashing import file_sha256
 from tunnelboard.images import record_store
-from tunnelboard.process import NOT_STARTED_EXIT_CODE, TIMEOUT_EXIT_CODE, restore_library_path, run
+from tunnelboard.core import run_process
+from tunnelboard.diagnostics import run_binary
+from tunnelboard.process import (
+    NOT_STARTED_EXIT_CODE,
+    TIMEOUT_EXIT_CODE,
+    hidden_window_options,
+    restore_library_path,
+    run,
+)
 from tunnelboard.runtime import RUNTIME_LONG_TIMEOUT, RuntimeAdapter, runtime_command_timeout
 
 
@@ -90,6 +98,43 @@ class RunTestCase(unittest.TestCase):
                 bound = runtime_command_timeout(arguments)
                 self.assertIsNotNone(bound)
                 self.assertLessEqual(bound, RUNTIME_LONG_TIMEOUT)
+
+
+class HiddenWindowTestCase(unittest.TestCase):
+    NO_WINDOW = {"creationflags": 0x08000000}
+
+    def test_only_windows_needs_the_option(self):
+        for system in ("Linux", "Darwin"):
+            self.assertEqual(hidden_window_options(system=system, frozen=True), {})
+        self.assertEqual(hidden_window_options(system="Windows"), self.NO_WINDOW)
+
+    def test_a_terminal_command_from_a_checkout_keeps_its_console(self):
+        self.assertEqual(
+            hidden_window_options(captured=False, system="Windows", frozen=False), {}
+        )
+        self.assertEqual(
+            hidden_window_options(captured=False, system="Windows", frozen=True),
+            self.NO_WINDOW,
+        )
+
+    def test_every_command_runner_of_the_application_hides_its_window(self):
+        with (
+            patch("tunnelboard.process.platform.system", return_value="Windows"),
+            patch("subprocess.run") as started,
+        ):
+            run(["podman", "ps"], timeout=5)
+            run_process(["podman", "ps"], capture=True)
+            for call in started.call_args_list:
+                self.assertEqual(call.kwargs["creationflags"], 0x08000000)
+            self.assertEqual(started.call_count, 2)
+            run_process(["podman", "ps"])
+            self.assertNotIn("creationflags", started.call_args.kwargs)
+        with (
+            patch("tunnelboard.process.platform.system", return_value="Windows"),
+            patch("subprocess.Popen", side_effect=OSError("not started")) as opened,
+        ):
+            run_binary(["podman", "ps"], 5)
+        self.assertEqual(opened.call_args.kwargs["creationflags"], 0x08000000)
 
 
 class HashingTestCase(unittest.TestCase):
