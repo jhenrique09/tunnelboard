@@ -96,7 +96,7 @@ function Get-FailureCode($record) {
 }
 
 function Get-FailureDetail($record) {
-    $identifier = [string]$record.FullyQualifiedErrorId
+    $identifier = ([string]$record.FullyQualifiedErrorId) -replace '^WIN32 ', 'WIN32_'
     if ($identifier -match '^[A-Za-z0-9_.-]+(,[A-Za-z0-9_.-]+)?$') {
         return $identifier
     }
@@ -176,6 +176,32 @@ function Test-EffectiveRules {
     return $true
 }
 
+# The DNS client reloads its policy table while the values of a rule are still being
+# written. Until it reads the finished rule it reports a corrupted table (WIN32 9572)
+# or a policy without the rule, so neither answer is final at first.
+function Wait-EffectiveConfiguration {
+    for ($attempt = 0; $attempt -lt 25; $attempt++) {
+        if ($attempt -gt 0) {
+            Start-Sleep -Milliseconds 200
+        }
+        $failure = $null
+        try {
+            if ((Test-InterfaceDNS) -and (Test-EffectiveRules)) {
+                return $true
+            }
+        } catch {
+            if ([string]$_.FullyQualifiedErrorId -notmatch '^WIN32 9572\b') {
+                throw
+            }
+            $failure = $_
+        }
+    }
+    if ($null -ne $failure) {
+        throw $failure
+    }
+    return $false
+}
+
 $operation = 'probe'
 try {
     $policyState = Get-PolicyState
@@ -211,7 +237,7 @@ try {
             $operation = 'write_rules'
             Add-OwnedRules
             $operation = 'verify_rules'
-            if (-not (Test-InterfaceDNS) -or -not (Test-EffectiveRules)) {
+            if (-not (Wait-EffectiveConfiguration)) {
                 throw 'TUNNELBOARD_NRPT_POLICY_BLOCKED'
             }
             $operation = 'clear_cache'

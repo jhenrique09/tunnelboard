@@ -69,6 +69,13 @@ func TestWindowsDNSUsesOwnedNRPTRulesAndTheTunnelInterface(t *testing.T) {
 	if !strings.Contains(detailed.Error(), "InvokeMethodOnNull") {
 		t.Fatalf("safe Windows DNS failure detail was discarded: %v", detailed)
 	}
+	if !strings.Contains(windowsDNSScript, "if (-not (Wait-EffectiveConfiguration))") || !strings.Contains(windowsDNSScript, "-notmatch '^WIN32 9572\\b'") {
+		t.Fatal("Windows resolver does not wait for the DNS client to read a complete NRPT rule")
+	}
+	corrupted := windowsDNSOperationError("TUNNELBOARD_DNS_OPERATION_FAILED:verify_rules:native_error:WIN32_9572,Get-DnsClientNrptPolicy")
+	if !strings.Contains(corrupted.Error(), "WIN32_9572") {
+		t.Fatalf("Windows DNS error code was discarded: %v", corrupted)
+	}
 	unsafe := windowsDNSOperationError("TUNNELBOARD_DNS_OPERATION_FAILED:write_rules:native_error:path=C:\\sensitive")
 	if strings.Contains(unsafe.Error(), "sensitive") {
 		t.Fatalf("unsafe Windows DNS failure detail was exposed: %v", unsafe)
