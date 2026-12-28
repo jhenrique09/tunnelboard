@@ -14,7 +14,19 @@
       <bal:WixStandardBootstrapperApplication
           Theme="hyperlinkLicense"
           LicenseUrl="https://www.gnu.org/licenses/gpl-3.0.html"
+          LocalizationFile="$(sys.SOURCEFILEDIR)messages\en.wxl"
           LogoFile="$(LogoPath)" />
+      <!-- Setup walks the Windows display languages in order and takes the first
+           <LANGID>\thm.wxl it finds, then the English catalogue above. English is
+           also listed by LANGID (1033, and 9 for its other regions) so that a
+           computer that prefers English and also has Portuguese stays in English.
+           Portuguese covers Brazil (1046), Portugal (2070) and the neutral
+           language (22). -->
+      <Payload Id="SetupMessages9" Name="9\thm.wxl" SourceFile="$(sys.SOURCEFILEDIR)messages\en.wxl" />
+      <Payload Id="SetupMessages1033" Name="1033\thm.wxl" SourceFile="$(sys.SOURCEFILEDIR)messages\en.wxl" />
+      <Payload Id="SetupMessages22" Name="22\thm.wxl" SourceFile="$(sys.SOURCEFILEDIR)messages\pt-BR.wxl" />
+      <Payload Id="SetupMessages1046" Name="1046\thm.wxl" SourceFile="$(sys.SOURCEFILEDIR)messages\pt-BR.wxl" />
+      <Payload Id="SetupMessages2070" Name="2070\thm.wxl" SourceFile="$(sys.SOURCEFILEDIR)messages\pt-BR.wxl" />
     </BootstrapperApplication>
 
     <!-- Owner decision D16, mirrored from package.wxs: Windows 11 is build 22000
@@ -30,6 +42,12 @@
         Value="CurrentBuildNumber"
         Result="value"
         Bitness="always64" />
+    <!-- WiX reads these messages before it loads a catalogue, so a translation is
+         a condition of its own that only fails in its language. Conditions run in
+         order: translations come first and the English one refuses the rest. -->
+    <bal:Condition
+        Condition="WixBundleInstalled OR WINDOWS_BUILD_NUMBER &gt;= 22000 OR NOT (WixStdBALanguageId = 1046)"
+        Message="O TunnelBoard requer o Windows 11 (compilação 22000) ou posterior. O Windows 10 não é compatível." />
     <bal:Condition
         Condition="WixBundleInstalled OR WINDOWS_BUILD_NUMBER &gt;= 22000"
         Message="TunnelBoard requires Windows 11 (build 22000) or later. Windows 10 is not supported." />

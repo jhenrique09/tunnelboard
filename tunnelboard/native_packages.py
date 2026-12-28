@@ -230,6 +230,8 @@ def validate_package_sources(root: Path) -> None:
     for relative in (
         "packaging/windows/package.wxs",
         "packaging/windows/bundle.wxs",
+        "packaging/windows/messages/en.wxl",
+        "packaging/windows/messages/pt-BR.wxl",
         "packaging/linux/app.tunnelboard.desktop",
         "packaging/linux/app.tunnelboard.desktop.metainfo.xml",
         "packaging/linux/LICENSE.txt",

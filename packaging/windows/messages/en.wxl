@@ -1,0 +1,72 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Setup text for English. Setup picks a catalogue from the Windows display
+     language; bundle.wxs maps the languages. Every catalogue carries the same
+     identifiers, which are the ones the WiX hyperlinkLicense theme asks for. -->
+<WixLocalization Culture="en-US" Language="1033" xmlns="http://wixtoolset.org/schemas/v4/wxl">
+  <String Id="Caption" Value="TunnelBoard Setup" />
+  <String Id="Title" Value="TunnelBoard Setup" />
+  <String Id="CheckingForUpdatesLabel" Value="Looking for updates" />
+  <String Id="UpdateButton" Value="&amp;Update to version [WixStdBAUpdateAvailable]" />
+  <String Id="InstallHeader" Value="Welcome" />
+  <String Id="InstallMessage" Value="This installs TunnelBoard on your computer. Choose Install to continue or Cancel to leave." />
+  <String Id="InstallMessageOptions" Value="This installs TunnelBoard on your computer. Choose Install to continue, Options to review the settings, or Cancel to leave." />
+  <String Id="InstallVersion" Value="Version [WixBundleVersion]" />
+  <String Id="ConfirmCancelMessage" Value="Do you want to cancel?" />
+  <String Id="ExecuteUpgradeRelatedBundleMessage" Value="Previous version" />
+  <String Id="HelpHeader" Value="Setup Help" />
+  <String Id="HelpText" Value="/install | /repair | /uninstall - install (the default), repair, or uninstall.&#xA;/layout folder - save a complete copy of Setup to the folder.&#xA;/passive - show progress only and ask nothing.&#xA;/quiet - show nothing and ask nothing.&#xA;/norestart - never restart the computer.&#xA;/log file.txt - write the log to this file instead of the TEMP folder.&#xA;/lang 1033 | 1046 - use English or Brazilian Portuguese." />
+  <String Id="HelpCloseButton" Value="&amp;Close" />
+  <String Id="InstallLicenseLinkText" Value="TunnelBoard &lt;a href=&quot;#&quot;&gt;license terms&lt;/a&gt;." />
+  <String Id="InstallAcceptCheckbox" Value="I &amp;agree to the license terms" />
+  <String Id="InstallOptionsButton" Value="&amp;Options" />
+  <String Id="InstallInstallButton" Value="&amp;Install" />
+  <String Id="InstallCancelButton" Value="&amp;Cancel" />
+  <String Id="OptionsHeader" Value="Setup Options" />
+  <String Id="OptionsLocationLabel" Value="Install location:" />
+  <String Id="OptionsPerUserScopeText" Value="Install TunnelBoard only for &amp;me" />
+  <String Id="OptionsPerMachineScopeText" Value="Install TunnelBoard for all &amp;users" />
+  <String Id="OptionsBrowseButton" Value="&amp;Browse" />
+  <String Id="OptionsOkButton" Value="&amp;OK" />
+  <String Id="OptionsCancelButton" Value="&amp;Cancel" />
+  <String Id="ProgressHeader" Value="Setup Progress" />
+  <String Id="ProgressLabel" Value="Package:" />
+  <String Id="OverallProgressPackageText" Value="Starting..." />
+  <String Id="ProgressCancelButton" Value="&amp;Cancel" />
+  <String Id="ModifyHeader" Value="Change TunnelBoard" />
+  <String Id="ModifyRepairButton" Value="&amp;Repair" />
+  <String Id="ModifyUninstallButton" Value="&amp;Uninstall" />
+  <String Id="ModifyCancelButton" Value="&amp;Cancel" />
+  <String Id="SuccessHeader" Value="Setup is complete" />
+  <String Id="SuccessCacheHeader" Value="The files are cached" />
+  <String Id="SuccessInstallHeader" Value="TunnelBoard is installed" />
+  <String Id="SuccessLayoutHeader" Value="The copy is complete" />
+  <String Id="SuccessModifyHeader" Value="TunnelBoard was changed" />
+  <String Id="SuccessRepairHeader" Value="TunnelBoard was repaired" />
+  <String Id="SuccessUninstallHeader" Value="TunnelBoard was uninstalled" />
+  <String Id="SuccessUnsafeUninstallHeader" Value="TunnelBoard was uninstalled" />
+  <String Id="SuccessLaunchButton" Value="&amp;Open" />
+  <String Id="SuccessRestartText" Value="Restart the computer before using TunnelBoard." />
+  <String Id="SuccessUninstallRestartText" Value="Restart the computer to finish removing TunnelBoard." />
+  <String Id="SuccessRestartButton" Value="&amp;Restart" />
+  <String Id="SuccessCloseButton" Value="&amp;Close" />
+  <String Id="FailureHeader" Value="Setup failed" />
+  <String Id="FailureCacheHeader" Value="The files could not be cached" />
+  <String Id="FailureInstallHeader" Value="TunnelBoard was not installed" />
+  <String Id="FailureLayoutHeader" Value="The copy failed" />
+  <String Id="FailureModifyHeader" Value="TunnelBoard was not changed" />
+  <String Id="FailureRepairHeader" Value="TunnelBoard was not repaired" />
+  <String Id="FailureUninstallHeader" Value="TunnelBoard was not uninstalled" />
+  <String Id="FailureUnsafeUninstallHeader" Value="TunnelBoard was not uninstalled" />
+  <String Id="FailureHyperlinkLogText" Value="Fix the problem below and run Setup again. The &lt;a href=&quot;#&quot;&gt;log file&lt;/a&gt; has the details." />
+  <String Id="FailureRestartText" Value="Restart the computer to finish undoing the changes." />
+  <String Id="FailureRestartButton" Value="&amp;Restart" />
+  <String Id="FailureCloseButton" Value="&amp;Close" />
+  <String Id="FilesInUseTitle" Value="Files in use" />
+  <String Id="FilesInUseLabel" Value="These applications are using files that must be updated:" />
+  <String Id="FilesInUseNetfxCloseRadioButton" Value="Close the &amp;applications." />
+  <String Id="FilesInUseCloseRadioButton" Value="Close the &amp;applications and try to reopen them." />
+  <String Id="FilesInUseDontCloseRadioButton" Value="&amp;Do not close them. The computer will need a restart." />
+  <String Id="FilesInUseRetryButton" Value="&amp;Retry" />
+  <String Id="FilesInUseIgnoreButton" Value="&amp;Ignore" />
+  <String Id="FilesInUseExitButton" Value="E&amp;xit" />
+</WixLocalization>

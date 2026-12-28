@@ -698,7 +698,9 @@ The native release matrix is macOS 26 arm64 and x86_64, Ubuntu x86_64 and arm64,
 Fedora Workstation 44 x86_64 and aarch64, and Windows 11 x86_64 and arm64; the MSI
 refuses to install on Windows 10. Normal
 Windows users install the signed WiX Burn Setup executable; managed environments may deploy its
-signed MSI directly. Ubuntu uses DEB and Fedora uses signed RPM packages, all with
+signed MSI directly. Setup follows the Windows display language, in English or
+Brazilian Portuguese; `/lang 1033` or `/lang 1046` chooses one, and the MSI's own
+messages are in English. Ubuntu uses DEB and Fedora uses signed RPM packages, all with
 native launcher, icon, dependency, upgrade, and uninstall integration. ZIP and
 TAR.GZ remain unmanaged portable alternatives for advanced users; each Linux
 TAR.GZ includes `uninstall-tunnelboard`.

@@ -330,12 +330,69 @@ class NativePackageMetadataTestCase(unittest.TestCase):
             self.assertNotIn("ServiceControl", source)
             self.assertNotIn("install-routing-service", source)
 
+    def test_setup_speaks_every_application_language(self):
+        wix = "{http://wixtoolset.org/schemas/v4/wxs}"
+        bal = "{http://wixtoolset.org/schemas/v4/wxs/bal}"
+        windows = ROOT / "packaging/windows"
+        languages = {path.stem for path in (ROOT / "web/messages").glob("*.json")}
+        catalogues = {
+            path.stem: ElementTree.parse(path).getroot()
+            for path in (windows / "messages").glob("*.wxl")
+        }
+        self.assertEqual(set(catalogues), languages)
+        texts = {}
+        for language, root in catalogues.items():
+            identifiers = [item.get("Id") for item in root]
+            self.assertEqual(len(identifiers), len(set(identifiers)), language)
+            texts[language] = {item.get("Id"): item.get("Value") for item in root}
+        placeholders = re.compile(r"\[[^\]]*\]|<[^>]*>")
+        for language, text in texts.items():
+            self.assertEqual(text.keys(), texts["en"].keys(), language)
+            for identifier, value in text.items():
+                self.assertTrue(value.strip(), f"{language}: {identifier}")
+                self.assertEqual(
+                    sorted(placeholders.findall(value)),
+                    sorted(placeholders.findall(texts["en"][identifier])),
+                    f"{language}: {identifier}",
+                )
+
+        bundle = ElementTree.parse(windows / "bundle.wxs").getroot().find(f"{wix}Bundle")
+        application = bundle.find(f"{wix}BootstrapperApplication")
+        prefix = "$(sys.SOURCEFILEDIR)messages\\"
+        theme = application.find(f"{bal}WixStandardBootstrapperApplication")
+        self.assertEqual(theme.get("LocalizationFile"), f"{prefix}en.wxl")
+        payloads = {
+            payload.get("Name"): payload.get("SourceFile")
+            for payload in application.findall(f"{wix}Payload")
+        }
+        for language, root in catalogues.items():
+            self.assertEqual(
+                payloads.get(f"{root.get('Language')}\\thm.wxl"),
+                f"{prefix}{language}.wxl",
+            )
+
+        # Each translated refusal fails only in its own language and precedes the
+        # English one, which refuses every remaining computer.
+        conditions = [
+            condition.get("Condition") for condition in bundle.findall(f"{bal}Condition")
+        ]
+        refusal = "WixBundleInstalled OR WINDOWS_BUILD_NUMBER >= 22000"
+        translated = [
+            f"{refusal} OR NOT (WixStdBALanguageId = {root.get('Language')})"
+            for language, root in catalogues.items()
+            if language != "en"
+        ]
+        self.assertCountEqual(conditions, [*translated, refusal])
+        self.assertEqual(conditions[-1], refusal)
+
     def test_metadata_validation_rejects_service_actions(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             for relative in (
                 "packaging/windows/package.wxs",
                 "packaging/windows/bundle.wxs",
+                "packaging/windows/messages/en.wxl",
+                "packaging/windows/messages/pt-BR.wxl",
                 "packaging/linux/app.tunnelboard.desktop",
                 "packaging/linux/app.tunnelboard.desktop.metainfo.xml",
                 "packaging/linux/LICENSE.txt",
