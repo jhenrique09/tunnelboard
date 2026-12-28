@@ -6,9 +6,11 @@
 from __future__ import annotations
 
 import json
+import platform
 import re
 import secrets
 import subprocess
+import sys
 import threading
 import time
 from dataclasses import dataclass, replace
@@ -30,6 +32,7 @@ from .core import (
 )
 from .errors import TunnelBoardError
 from .localization import Message
+from .podman_machine import PodmanMachine
 from .process import run
 from .images import (
     COMPOSE_PROJECT_LABELS,
@@ -349,6 +352,8 @@ class ContainerService:
         self.runtime_resolver = runtime_resolver
         self.profile_preparer = profile_preparer
         self.clock = clock
+        self.system = platform.system()
+        self.podman_machine_factory = PodmanMachine
         self.release_image_ids = (
             dict(release_image_ids) if release_image_ids is not None else None
         )
@@ -459,6 +464,7 @@ class ContainerService:
             return
         runtime = self.runtime_resolver(settings.container_runtime)
         self._require_device_access(runtime, client)
+        self._load_kernel_modules(runtime, client)
         trust = verify(
             driver.kind,
             local_image_reference(driver.kind),
@@ -488,6 +494,22 @@ class ContainerService:
                 {"driver": client.descriptor.label},
             ),
         )
+
+    def _load_kernel_modules(self, runtime: RuntimeAdapter, client: Client) -> None:
+        """Load what the driver needs in the Podman machine on Windows.
+
+        A failure does not stop the start: the module may be built into the kernel,
+        and the driver names the missing one when it is not.
+        """
+        modules = client.descriptor.kernel_modules
+        if not modules or runtime.kind != "podman" or not runtime.remote:
+            return
+        if self.system != "Windows":
+            return
+        try:
+            self.podman_machine_factory(runtime.executable).load_wsl_modules(modules)
+        except TunnelBoardError as error:
+            print(f"Kernel modules were not prepared: {error}", file=sys.stderr)
 
     def _reset_resolver_unless_running(self, settings: Settings, client: Client) -> None:
         try:

@@ -78,6 +78,9 @@ class DriverDescriptor:
     capabilities_added: tuple[str, ...] = ("NET_ADMIN",)
     devices: tuple[str, ...] = ()
     device_cgroup_rules: tuple[str, ...] = ()
+    # Kernel modules the container cannot load itself. Most kernels load them on
+    # first use; WSL refuses that to a process without CAP_SYS_MODULE.
+    kernel_modules: tuple[str, ...] = ()
     # Persist only vendor session state that is explicitly reviewed. Compose uses
     # a root-owned named volume so credentials never enter generated files.
     persistent_state: bool = False
@@ -170,6 +173,7 @@ DRIVERS: tuple[DriverDescriptor, ...] = (
         # grants the device cgroup rule. Neither is privileged mode.
         capabilities_added=("NET_ADMIN", "MKNOD"),
         device_cgroup_rules=("c 108:* rmw",),
+        kernel_modules=("ppp_async",),
     ),
     DriverDescriptor(
         kind="pangolin",

@@ -94,6 +94,40 @@ class PodmanMachineTestCase(unittest.TestCase):
         self.assertEqual(result.stdout.strip(), "started")
 
 
+class WslModulesTestCase(unittest.TestCase):
+    def load(self, vm_type, name="default", returncode=0):
+        listed = json.dumps([{**machine(name, running=True), "VMType": vm_type}])
+        calls = []
+
+        def runner(arguments, _timeout):
+            calls.append(list(arguments))
+            if arguments[0] == "podman":
+                return subprocess.CompletedProcess(arguments, 0, listed, "")
+            return subprocess.CompletedProcess(arguments, returncode, "not found", "")
+
+        PodmanMachine("podman", runner).load_wsl_modules(("ppp_async",))
+        return calls[1:]
+
+    def test_modules_are_loaded_in_the_distribution_of_the_machine(self):
+        for name, distribution in (
+            ("podman-machine-default", "podman-machine-default"),
+            ("work", "podman-work"),
+        ):
+            with self.subTest(name=name):
+                self.assertEqual(
+                    self.load("wsl", name),
+                    [["wsl.exe", "-d", distribution, "-u", "root", "--",
+                      "modprobe", "-a", "ppp_async"]],
+                )
+
+    def test_a_machine_with_its_own_kernel_is_left_alone(self):
+        self.assertEqual(self.load("hyperv"), [])
+
+    def test_a_module_that_cannot_be_loaded_is_reported(self):
+        with self.assertRaisesRegex(TunnelBoardError, "ppp_async"):
+            self.load("wsl", returncode=1)
+
+
 class EnableRootfulTestCase(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()

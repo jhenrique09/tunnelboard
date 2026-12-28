@@ -79,6 +79,11 @@ existing bounded recovery behavior.
   Without it `pppd` reports `Operation not permitted` and then misreports it as
   "this system lacks PPP kernel support", which sends people looking in the wrong
   place. It does **not** need privileged mode.
+- **The `ppp_async` kernel module.** Most kernels load it when `pppd` first uses it.
+  The WSL kernel sets `dev.tty.ldisc_autoload` to 0, which allows that only to a
+  process with `CAP_SYS_MODULE`, so on a Podman machine in WSL the host application
+  loads the module before each start. Without it `pppd` reports `Couldn't set tty to
+  PPP discipline: Operation not permitted`.
 - Published ports: `127.0.0.1:<assigned>:1080/tcp` for the endpoint, and for a SAML
   gateway `127.0.0.1:<sso_port>:<sso_port>/tcp` for the sign-in callback.
 

@@ -1,11 +1,14 @@
 # SPDX-FileCopyrightText: 2026 José Henrique
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-"""Switching the virtual machine Podman runs in to rootful mode.
+"""Preparing the virtual machine Podman runs in: rootful mode and kernel modules.
 
 Podman on Windows and macOS runs containers inside a machine it manages. The mode is
 a setting of that machine, which must be stopped to change it, so every container in
 it stops too. Only an explicit operator action may do this.
+
+On Windows that machine is a WSL distribution. The WSL kernel does not let a container
+load a module by using it, so a driver that needs one has it loaded beforehand.
 """
 
 from __future__ import annotations
@@ -13,7 +16,7 @@ from __future__ import annotations
 import json
 import subprocess
 import tempfile
-from typing import Callable, Sequence
+from typing import Any, Callable, Sequence
 
 from .errors import TunnelBoardError
 from .localization import Message
@@ -23,6 +26,7 @@ from .process import NOT_STARTED_EXIT_CODE, TIMEOUT_EXIT_CODE, hidden_window_opt
 MACHINE_QUERY_TIMEOUT = 30.0
 MACHINE_STOP_TIMEOUT = 120.0
 MACHINE_START_TIMEOUT = 300.0
+MODULE_LOAD_TIMEOUT = 30.0
 
 MachineRunner = Callable[[Sequence[str], float], subprocess.CompletedProcess[str]]
 
@@ -81,6 +85,10 @@ class PodmanMachine:
 
     def name(self) -> str:
         """The running machine, or the default one when that does not single it out."""
+        # `podman machine list` marks the default machine of older releases with "*".
+        return self._selected()["Name"].rstrip("*")
+
+    def _selected(self) -> dict[str, Any]:
         output = self._run("list", "--format", "json", timeout=MACHINE_QUERY_TIMEOUT)
         try:
             machines = json.loads(output)
@@ -101,8 +109,29 @@ class PodmanMachine:
                 "no single Podman machine on this computer can be selected",
                 operator_message=Message("error.podman_machine_unavailable", {}),
             )
-        # `podman machine list` marks the default machine of older releases with "*".
-        return selected[0]["Name"].rstrip("*")
+        return selected[0]
+
+    def load_wsl_modules(self, modules: Sequence[str]) -> None:
+        """Load kernel modules in the machine when it is a WSL distribution.
+
+        Loading one that is already there changes nothing. It stays until WSL stops,
+        so this runs before every start rather than once.
+        """
+        machine = self._selected()
+        if machine.get("VMType") != "wsl":
+            return
+        name = machine["Name"].rstrip("*")
+        # Podman registers the distribution of a machine under this prefix.
+        distribution = name if name.startswith("podman") else f"podman-{name}"
+        result = self.runner(
+            ["wsl.exe", "-d", distribution, "-u", "root", "--", "modprobe", "-a", *modules],
+            MODULE_LOAD_TIMEOUT,
+        )
+        if result.returncode != 0:
+            raise TunnelBoardError(
+                f"could not load {', '.join(modules)} in WSL ({result.returncode}): "
+                f"{(result.stdout or '').replace(chr(0), '').strip()}"
+            )
 
     def enable_rootful(self, name: str) -> None:
         """Stop the machine, change its mode and start it again.

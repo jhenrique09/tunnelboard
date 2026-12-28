@@ -1,10 +1,12 @@
 # SPDX-FileCopyrightText: 2026 José Henrique
 # SPDX-License-Identifier: GPL-3.0-or-later
 
+import io
 import json
 import subprocess
 import tempfile
 import unittest
+from contextlib import redirect_stderr
 from dataclasses import replace
 from datetime import timedelta, timezone
 from pathlib import Path
@@ -220,6 +222,49 @@ class ContainerServiceTestCase(unittest.TestCase):
                 self.assertFalse(any("up" in call for call in runner.calls))
                 service.start(settings, client)
                 self.assertTrue(any("up" in call for call in runner.calls))
+
+    def test_kernel_modules_are_prepared_for_a_windows_podman_machine_only(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            settings, client = self.make_settings(temporary)
+            record_trusted_image(Path(temporary), client.driver)
+            record_trusted_image(Path(temporary), "fortinet")
+            gateway = replace(
+                client,
+                driver="fortinet",
+                config=None,
+                driver_options={"gateway": "vpn.example.com"},
+            )
+            loaded = []
+
+            def refuse(modules):
+                loaded.append(modules)
+                raise TunnelBoardError("modprobe failed")
+
+            for system, remote, connection, expected in (
+                ("Windows", True, gateway, [("ppp_async",)]),
+                ("Windows", True, client, []),
+                ("Darwin", True, gateway, []),
+                ("Linux", False, gateway, []),
+            ):
+                with self.subTest(system=system, driver=connection.driver):
+                    loaded.clear()
+                    runner = RecordingRunner()
+                    service = ContainerService(
+                        runner,
+                        lambda _preference, remote=remote: RuntimeAdapter(
+                            "podman", "podman", "podman", remote=remote
+                        ),
+                        profile_preparer=lambda _settings, _client: [],
+                    )
+                    service.system = system
+                    service.podman_machine_factory = lambda _executable: SimpleNamespace(
+                        load_wsl_modules=refuse
+                    )
+                    with redirect_stderr(io.StringIO()):
+                        service.start(settings, connection)
+                    self.assertEqual(loaded, expected)
+                    # A module that could not be loaded does not stop the start.
+                    self.assertTrue(any("up" in call for call in runner.calls))
 
     def test_the_displayed_running_names_reuse_the_detected_runtime(self):
         with tempfile.TemporaryDirectory() as temporary:
