@@ -1142,18 +1142,22 @@ class TunnelBoardApplicationTestCase(unittest.TestCase):
             operation_executor=self.executor,
         )
 
+        # The first request of a page is answered at once with its baseline.
+        started = time.monotonic()
+        self.assertEqual(application.wait_for_status_change(0, timeout=5), {"revision": 1})
+        self.assertLess(time.monotonic() - started, 1)
         self.assertEqual(
-            application.wait_for_status_change(0, timeout=0.001),
-            {"revision": 0},
+            application.wait_for_status_change(1, timeout=0.001),
+            {"revision": 1},
         )
         application._publish_status_change()
         self.assertEqual(
-            application.wait_for_status_change(0, timeout=0.001),
-            {"revision": 1},
+            application.wait_for_status_change(1, timeout=0.001),
+            {"revision": 2},
         )
         # A revision from an earlier process answers at once rather than timing out.
         started = time.monotonic()
-        self.assertEqual(application.wait_for_status_change(57, timeout=5), {"revision": 1})
+        self.assertEqual(application.wait_for_status_change(57, timeout=5), {"revision": 2})
         self.assertLess(time.monotonic() - started, 1)
 
     def test_startup_clears_routes_only_when_no_container_is_running(self):
@@ -1223,6 +1227,119 @@ class TunnelBoardApplicationTestCase(unittest.TestCase):
             settings.install_path = self.root / "missing-config.json"
             self.assertFalse(application.reconcile_host_routing_at_startup())
             self.assertEqual(provider.calls, [])
+
+    def startup_application(self, provider, is_running):
+        application = TunnelBoardApplication(
+            self.config,
+            operation_executor=self.executor,
+            container_service=SimpleNamespace(is_running=is_running),
+            host_tun_provider_factory=lambda _settings: provider,
+        )
+        settings = SimpleNamespace(
+            clients=(SimpleNamespace(name="customer-a"),),
+            install_path=self.config,
+        )
+        loader = patch("tunnelboard.application.load_settings", return_value=settings)
+        loader.start()
+        self.addCleanup(loader.stop)
+        return application
+
+    def test_startup_starts_stopped_routing_without_the_container_runtime(self):
+        calls = []
+        provider = SimpleNamespace(
+            inspect=lambda: SimpleNamespace(
+                state="stopped", details={"sing_box_state": "stopped"}
+            ),
+            activate=lambda: calls.append("activate"),
+            deactivate=lambda: calls.append("deactivate"),
+        )
+        application = self.startup_application(
+            provider, lambda *_args: self.fail("no container runtime is needed")
+        )
+        revision = application._status_revision
+
+        self.assertTrue(application.reconcile_host_routing_at_startup())
+
+        self.assertEqual(calls, ["activate"])
+        # A dashboard that loaded during the activation refreshes at once.
+        self.assertGreater(application._status_revision, revision)
+        self.assertEqual(application._operation_claims, {})
+
+    def test_startup_waits_for_an_installed_service_that_does_not_answer_yet(self):
+        calls = []
+        inspections = [
+            SimpleNamespace(state="failed", details={}),
+            SimpleNamespace(state="failed", details={}),
+        ]
+        ready = SimpleNamespace(state="stopped", details={"sing_box_state": "stopped"})
+        provider = SimpleNamespace(
+            inspect=lambda: inspections.pop(0) if inspections else ready,
+            activate=lambda: calls.append("activate"),
+        )
+        application = self.startup_application(provider, lambda *_args: False)
+
+        with patch("tunnelboard.application.STARTUP_SERVICE_POLL_SECONDS", 0):
+            self.assertTrue(application.reconcile_host_routing_at_startup())
+        self.assertEqual(calls, ["activate"])
+
+        # A service that answered and reports a failure is not waited for.
+        provider.inspect = lambda: SimpleNamespace(
+            state="failed", details={"service_version": "1.0.0"}
+        )
+        started = time.monotonic()
+        self.assertFalse(application.reconcile_host_routing_at_startup())
+        self.assertLess(time.monotonic() - started, 5)
+
+    def test_startup_leaves_routing_to_an_operator_action_in_progress(self):
+        provider = SimpleNamespace(
+            inspect=lambda: SimpleNamespace(state="stopped", details={}),
+            activate=lambda: self.fail("the operator's action owns routing"),
+            deactivate=lambda: self.fail("the operator's action owns routing"),
+        )
+        application = self.startup_application(provider, lambda *_args: False)
+        application._claim_operation("routing", True)
+        self.assertFalse(application.reconcile_host_routing_at_startup())
+
+        # A connection being started counts as running: its routes stay.
+        application._release_operation("routing", True)
+        provider.inspect = lambda: SimpleNamespace(state="ready", details={})
+        application._operations_running = 1
+        self.assertFalse(application.reconcile_host_routing_at_startup())
+
+    def test_an_operation_waits_until_startup_routing_finished(self):
+        activating = threading.Event()
+        release = threading.Event()
+        events = []
+
+        def activate():
+            activating.set()
+            release.wait(5)
+            events.append("activated")
+
+        provider = SimpleNamespace(
+            inspect=lambda: SimpleNamespace(
+                state="stopped", details={"sing_box_state": "stopped"}
+            ),
+            activate=activate,
+        )
+        application = self.startup_application(provider, lambda *_args: False)
+        submitted = []
+        application.executor = SimpleNamespace(
+            submit=lambda _kind, work: submitted.append(work)
+        )
+        application._submit_operation("start", lambda _update: events.append("started"))
+
+        startup = threading.Thread(target=application.reconcile_host_routing_at_startup)
+        startup.start()
+        self.assertTrue(activating.wait(5))
+        operation = threading.Thread(target=submitted[0], args=(lambda *_args: None,))
+        operation.start()
+        operation.join(0.05)
+        self.assertEqual(events, [])
+        release.set()
+        startup.join(5)
+        operation.join(5)
+        self.assertEqual(events, ["activated", "started"])
 
     def test_startup_does_not_install_or_repair_an_unavailable_provider(self):
         provider = SimpleNamespace(

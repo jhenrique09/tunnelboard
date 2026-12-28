@@ -209,6 +209,31 @@ export class DashboardState {
   }
 
   /**
+   * Shows what the page load read. Routing starts while the page loads, so a status
+   * refresh requested later can finish first; the older routing state must not
+   * replace the one it already showed.
+   */
+  applyPageLoad(
+    sequence: number,
+    snapshot: VpnSnapshot,
+    host: {
+      prerequisites: PrerequisiteReport;
+      hostTun: HostTunProvider;
+      routeApplyStatus: RouteApplyStatus;
+    }
+  ) {
+    if (this.applySnapshot(sequence, snapshot)) {
+      this.prerequisites = host.prerequisites;
+      this.hostTun = host.hostTun;
+      this.routeApplyStatus = host.routeApplyStatus;
+      return;
+    }
+    this.prerequisites ??= host.prerequisites;
+    this.hostTun ??= host.hostTun;
+    this.routeApplyStatus ??= host.routeApplyStatus;
+  }
+
+  /**
    * Shows a failure. The title is required so a failure never inherits the title of
    * an earlier, unrelated one.
    */

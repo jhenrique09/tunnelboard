@@ -121,6 +121,11 @@ API_VERSION = "v1"
 DEVELOPMENT_APPLICATION_VERSION = "dev"
 DEVELOPMENT_BUILD_CHANNEL = "development"
 CONNECTION_MONITOR_INTERVAL_SECONDS = 3.0
+# How long startup waits for an installed routing service that is not answering yet.
+STARTUP_SERVICE_WAIT_SECONDS = 15.0
+STARTUP_SERVICE_POLL_SECONDS = 0.25
+# How long an operation waits for startup routing before it goes on regardless.
+STARTUP_ROUTING_WAIT_SECONDS = 60.0
 # How long a sign-in the operator asked to save waits for its connection to come up.
 # It outlasts the three-minute sign-in window and the readiness wait after it.
 PENDING_CREDENTIAL_TTL_SECONDS = 600.0
@@ -541,7 +546,9 @@ class TunnelBoardApplication:
         )
         self._observation_lock = threading.RLock()
         self._status_condition = threading.Condition()
-        self._status_revision = 0
+        # Never zero: a page asks with 0 first and takes the answer as its baseline.
+        # Starting at zero made that first request wait for a change and swallow it.
+        self._status_revision = 1
         self._status_signatures: dict[str, dict[str, object]] = {}
         self._desired_connections: set[str] = set()
         self._intentionally_stopped_connections: set[str] = set()
@@ -553,6 +560,11 @@ class TunnelBoardApplication:
         self._pending_credentials_lock = threading.Lock()
         self._operation_claims: dict[str, list[str]] = {}
         self._operation_claims_lock = threading.Lock()
+        # Startup routing and operations never overlap: see
+        # reconcile_host_routing_at_startup.
+        self._startup_routing_condition = threading.Condition()
+        self._startup_routing_active = False
+        self._operations_running = 0
         self._shutdown = False
         self.organization_sink: Callable[[], None] | None = None
 
@@ -680,9 +692,17 @@ class TunnelBoardApplication:
                 set_operation_active(challenge is None)
                 update(step, message_code, message_arguments, challenge)
 
+            with self._startup_routing_condition:
+                self._startup_routing_condition.wait_for(
+                    lambda: not self._startup_routing_active,
+                    timeout=STARTUP_ROUTING_WAIT_SECONDS,
+                )
+                self._operations_running += 1
             try:
                 return work(tracked_update)
             finally:
+                with self._startup_routing_condition:
+                    self._operations_running -= 1
                 set_operation_active(False)
 
         set_operation_active(True)
@@ -1300,16 +1320,73 @@ class TunnelBoardApplication:
         }
 
     def reconcile_host_routing_at_startup(self) -> bool:
-        """Start installed host routing after conditionally clearing stale routes."""
+        """Start installed host routing after conditionally clearing stale routes.
+
+        It holds the routing claim, and operations wait for it, so a connection
+        started meanwhile never has its routes cleared underneath it. The status
+        revision changes at the end because a dashboard that loaded during the
+        activation read routing as stopped.
+        """
         settings = load_settings(self.config_path)
         provider = self.host_tun_provider_factory(settings)
-        state = provider.inspect().state
+        self._wait_for_routing_service(provider)
+        try:
+            self._claim_operation("routing", True)
+        except TunnelBoardError:
+            # The operator is already changing routing; that action decides.
+            return False
+        try:
+            with self._startup_routing_condition:
+                self._startup_routing_active = True
+                operation_running = self._operations_running > 0
+            try:
+                return self._start_installed_routing(
+                    settings, provider, operation_running
+                )
+            finally:
+                with self._startup_routing_condition:
+                    self._startup_routing_active = False
+                    self._startup_routing_condition.notify_all()
+        finally:
+            self._release_operation("routing", True)
+            self._publish_status_change()
+
+    @staticmethod
+    def _wait_for_routing_service(provider) -> None:
+        """Give an installed service that is not answering yet a moment to start.
+
+        At login the application can run before the service listens. A service that
+        answered reports its version; one that is missing is not waited for.
+        """
+        deadline = time.monotonic() + STARTUP_SERVICE_WAIT_SECONDS
+        while time.monotonic() < deadline:
+            inspection = provider.inspect()
+            details = getattr(inspection, "details", None) or {}
+            if inspection.state != "failed" or "service_version" in details:
+                return
+            time.sleep(STARTUP_SERVICE_POLL_SECONDS)
+
+    def _start_installed_routing(
+        self, settings: Settings, provider, operation_running: bool
+    ) -> bool:
+        inspection = provider.inspect()
+        state = inspection.state
         if state not in {"ready", "stopped"}:
             return False
         if not settings.install_path.is_file() or settings.install_path.is_symlink():
             return False
+        details = getattr(inspection, "details", None) or {}
+        if (
+            state == "stopped"
+            and details.get("sing_box_state") == "stopped"
+            and not details.get("operation_in_progress")
+        ):
+            # No sing-box runs, so there are no routes to clear and no reason to
+            # wait for a container runtime that may still be starting.
+            provider.activate()
+            return True
         try:
-            any_running = bool(self._running_names(settings))
+            any_running = operation_running or bool(self._running_names(settings))
         except (RuntimeUnavailableError, ContainerInspectionError):
             # Login startup can race a desktop-managed runtime such as OrbStack.
             # There is nothing safe to reconcile until its daemon becomes ready,

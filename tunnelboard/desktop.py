@@ -730,6 +730,10 @@ class DesktopApplication:
         # From here the user can reach connections, so leaving the application
         # stops them. A startup that fails earlier leaves running tunnels alone.
         self._session_started = True
+        # First, and on its own thread: nothing below may delay host routing.
+        self._startup_step(
+            lambda: self.routing_start_runner(self._reconcile_host_routing_at_startup)
+        )
         try:
             application.reconcile_autostart_at_startup()
         except Exception:
@@ -739,9 +743,6 @@ class DesktopApplication:
                 self._text("notification.autostart_repair.body"),
             )
         self._startup_step(self._start_tray_from_preferences)
-        self._startup_step(
-            lambda: self.routing_start_runner(self._reconcile_host_routing_at_startup)
-        )
         self._startup_step(lambda: self.instance.watch(self.open_window))
 
         def start_monitor() -> None:

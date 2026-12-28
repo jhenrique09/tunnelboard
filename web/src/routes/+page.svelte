@@ -141,11 +141,12 @@
         client.hostTunProvider(),
         client.routeApplyStatus()
       ]);
-      dashboard.prerequisites = nextPrerequisites;
-      dashboard.applySnapshot(sequence, vpnSnapshot);
+      dashboard.applyPageLoad(sequence, vpnSnapshot, {
+        prerequisites: nextPrerequisites,
+        hostTun: nextHostTun,
+        routeApplyStatus: nextRouteStatus
+      });
       dashboard.drivers = nextDrivers;
-      dashboard.hostTun = nextHostTun;
-      dashboard.routeApplyStatus = nextRouteStatus;
     } catch (reason) {
       dashboard.reportFailure(t('page_api_unavailable'), userFacingError(reason, t('page_open_failed')), load);
     } finally {

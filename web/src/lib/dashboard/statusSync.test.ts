@@ -84,6 +84,28 @@ describe('dashboard status refresh', () => {
     expect(state.organizationRevision).toBe('revision-2');
   });
 
+  it('keeps the routing state a newer refresh showed when the page load ends later', () => {
+    const state = new DashboardState();
+    const host = (routing: string) => ({
+      prerequisites: { checks: [], ready: routing === 'ready' } as unknown as PrerequisiteReport,
+      hostTun: { state: routing } as unknown as HostTunProvider,
+      routeApplyStatus: { route_changes_pending: false } as unknown as RouteApplyStatus
+    });
+    const load = state.beginSnapshot();
+    const refresh = state.beginSnapshot();
+    state.applySnapshot(refresh, snapshot);
+    state.hostTun = host('ready').hostTun;
+
+    state.applyPageLoad(load, snapshot, host('stopped'));
+
+    expect(state.hostTun?.state).toBe('ready');
+    // What the refresh did not read is still filled in.
+    expect(state.prerequisites).not.toBeNull();
+
+    state.applyPageLoad(state.beginSnapshot(), snapshot, host('stopped'));
+    expect(state.hostTun?.state).toBe('stopped');
+  });
+
   it('does nothing while refresh is suspended', async () => {
     const state = new DashboardState();
     state.statusRefreshSuspended = true;
