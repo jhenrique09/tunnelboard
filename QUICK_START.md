@@ -376,8 +376,8 @@ accepts only these host/target combinations:
 | Windows arm64 | `windows-arm64` | WiX Setup, MSI, portable ZIP |
 | Ubuntu 22.04 x86_64 | `linux-x86_64` | DEB, portable TAR.GZ |
 | Ubuntu 22.04 arm64 | `linux-arm64` | DEB, portable TAR.GZ |
-| Fedora Workstation 44 x86_64 | `linux-x86_64` | signed RPM, portable TAR.GZ |
-| Fedora Workstation 44 aarch64 | `linux-arm64` | signed RPM, portable TAR.GZ |
+| Fedora Workstation 44 x86_64 | `linux-x86_64` | RPM, portable TAR.GZ |
+| Fedora Workstation 44 aarch64 | `linux-arm64` | RPM, portable TAR.GZ |
 | macOS 26 arm64 | `macos-arm64` | branded drag-to-Applications DMG |
 | macOS 26 x86_64 | `macos-x86_64` | branded drag-to-Applications DMG |
 
@@ -417,9 +417,9 @@ Verify it again on the same native platform with:
 
 Use the artifact name for the current target on Windows or Linux. Normal installations
 use Setup on Windows, DEB on Ubuntu, or RPM on Fedora. On macOS, open the DMG and drag
-`TunnelBoard.app` onto the `Applications` shortcut. Windows release payloads and
-installers are Authenticode-signed, RPMs use the project release key, and Linux native
-packages have authenticated provenance. The protected publication environment gates creation of the version tag
+`TunnelBoard.app` onto the `Applications` shortcut. Release packages are
+not signed, so Windows and macOS warn before the first launch; Linux native packages
+have authenticated provenance. The protected publication environment gates creation of the version tag
 and GitHub Release after the complete native matrix passes verification. Driver images
 are transferred only as workflow artifacts; no build step pushes or pulls them
 through a registry.

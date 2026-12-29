@@ -687,7 +687,7 @@ Load command 9
                 with self.subTest(workflow=name, action=action):
                     self.assertRegex(revision, r"^[0-9a-f]{40}$")
 
-    def test_release_workflow_signs_native_installers_and_creates_the_release_tag(self):
+    def test_release_workflow_builds_native_installers_and_creates_the_release_tag(self):
         root = Path(__file__).resolve().parent.parent
         source = (root / ".github/workflows/desktop-release.yml").read_text(
             encoding="utf-8"
@@ -698,10 +698,6 @@ Load command 9
         self.assertIn("workflow_dispatch:", trigger)
         self.assertNotIn("  push:", trigger)
         self.assertIn("wix eula accept wix7", source)
-        self.assertIn("Build signed Windows desktop artifacts", source)
-        self.assertIn("WINDOWS_SIGNING_CERTIFICATE_BASE64", source)
-        self.assertIn("RPM_SIGNING_PRIVATE_KEY_BASE64", source)
-        self.assertIn("TUNNELBOARD_RPM_GPG_NAME", source)
         self.assertIn("--native-package', 'msi'", source)
         self.assertIn("--native-package', 'setup'", source)
         self.assertIn("--native-package deb", source)

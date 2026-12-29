@@ -52,7 +52,7 @@ hear back within the acknowledgement window, comment on your private report.
 | latest published release | yes |
 | older releases | no |
 
-TunnelBoard is pre-1.0. Fixes land on `main` and reach users in the next release;
+Fixes land on `main` and reach users in the next release;
 patch releases for older versions are not produced.
 
 ## Scope

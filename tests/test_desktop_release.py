@@ -212,10 +212,10 @@ class ReleaseWorkflowPlatformTestCase(unittest.TestCase):
         self.assertIn("exit 0", macos)
         for check in (
             '.target == "windows-x86_64" and .version == $version and .channel == "release" '
-            "and .source_commit == $commit and .signed == true",
+            "and .source_commit == $commit and .signed == false",
             '.target == "linux-arm64" and .version == $version and .source_commit == $commit '
-            'and .package.format == "rpm" and .package.signed == true',
-            '.package.format == "msi" and .package.signed == true',
+            'and .package.format == "rpm" and .package.signed == false',
+            '.package.format == "msi" and .package.signed == false',
             '.package.format == "deb" and .package.signed == false',
         ):
             with self.subTest(check=check):
@@ -224,6 +224,18 @@ class ReleaseWorkflowPlatformTestCase(unittest.TestCase):
         provenance = publish.split("- name: Verify authenticated Linux provenance\n", 1)[1]
         self.assertTrue(
             provenance.startswith("        if: needs.prepare.outputs.platforms == 'all'\n")
+        )
+
+    def test_a_release_is_unsigned_and_says_so(self):
+        self.assertNotIn("secrets.", self.source)
+        self.assertNotIn(".signed == true", self.source)
+        builds = [line for line in self.source.splitlines() if "scripts/build-desktop.py" in line]
+        self.assertEqual(len(builds), 4)
+        for line in builds:
+            with self.subTest(line=line.strip()):
+                self.assertIn("--unsigned", line)
+        self.assertIn(
+            "The packages in this release are not signed.", job(self.source, "publish")
         )
 
     def test_macos_release_notes_state_the_scope(self):

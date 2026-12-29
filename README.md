@@ -48,11 +48,12 @@ driver, and SOCKS remains closed with the kill switch checked throughout recover
 
 ## Status
 
-TunnelBoard is pre-1.0 and has no published release yet. The application is used
-daily by its maintainer, the driver contract and routing model are settled, and the
-release workflow is in place, but versions, packaging details, and the configuration
-format can still change between commits. Build from source, or ask a maintainer for
-an unsigned continuous artifact, until the first tagged release exists.
+Releases are published on the
+[releases page](https://github.com/jhenrique09/tunnelboard/releases) and at
+[tunnelboard.app](https://tunnelboard.app). The application is used daily by its
+maintainer, and the driver contract and routing model are settled. **Check for
+updates** in the application menu compares the installed version with the newest
+stable release; it runs only when you open it and never installs anything itself.
 
 The detailed architecture records, the implementation plan, and the retired proofs
 of concept are kept in a private companion repository. Outside contributors cannot
@@ -275,9 +276,11 @@ Installing TunnelBoard never installs or starts TunnelBoard Routing Service. Tha
 privileged service is always an explicit action you take from the application, and
 your operating system asks for authorization first.
 
-When releases begin, they will be published as GitHub Release assets: signed Windows
-Setup and MSI, signed Fedora RPM, Ubuntu DEB, and attested portable archives, for the
-platforms listed under [Desktop artifacts](#desktop-artifacts).
+Releases are published as GitHub Release assets: Windows Setup and MSI, macOS DMG,
+Fedora RPM, Ubuntu DEB, and portable archives, for the platforms listed under
+[Desktop artifacts](#desktop-artifacts). They are not signed yet, so Windows and macOS
+warn before the first launch. Every file has a SHA-256 checksum, and the Linux packages
+carry a build provenance attestation.
 
 ## Repository layout
 
@@ -669,7 +672,7 @@ with `python scripts/lock-desktop-build.py`, which needs
 ## Continuous integration
 
 GitHub Actions and GitLab CI are independent, additive CI providers. GitHub keeps
-the native Windows, macOS, Linux, and release-signing workflows under
+the native Windows, macOS, Linux, and release workflows under
 `.github/workflows/`. GitLab.com uses `.gitlab-ci.yml` and `scripts/ci/` without
 calling, replacing, or generating those GitHub workflows.
 
@@ -681,7 +684,7 @@ for one selected platform without creating a tag or release. Desktop Release bui
 the complete native release matrix and publishes it on GitHub.
 Both providers cancel interruptible CI work from older commits on the same branch
 or merge request. GitHub manual CI runs and automatic pushes use separate
-cancellation groups. Release and signing workflows remain non-interruptible.
+cancellation groups. Release workflows remain non-interruptible.
 
 ## Desktop artifacts
 
@@ -703,10 +706,10 @@ Native packages use the TunnelBoard identity throughout:
 The native release matrix is macOS 26 arm64 and x86_64, Ubuntu x86_64 and arm64,
 Fedora Workstation 44 x86_64 and aarch64, and Windows 11 x86_64 and arm64; the MSI
 refuses to install on Windows 10. Normal
-Windows users install the signed WiX Burn Setup executable; managed environments may deploy its
-signed MSI directly. Setup follows the Windows display language, in English or
+Windows users install the WiX Burn Setup executable; managed environments may deploy its
+MSI directly. Setup follows the Windows display language, in English or
 Brazilian Portuguese; `/lang 1033` or `/lang 1046` chooses one, and the MSI's own
-messages are in English. Ubuntu uses DEB and Fedora uses signed RPM packages, all with
+messages are in English. Ubuntu uses DEB and Fedora uses RPM packages, all with
 native launcher, icon, dependency, upgrade, and uninstall integration. ZIP and
 TAR.GZ remain unmanaged portable alternatives for advanced users; each Linux
 TAR.GZ includes `uninstall-tunnelboard`.
@@ -772,9 +775,11 @@ gh workflow run desktop-release.yml --ref main -f version=1.2.3 -f platforms=mac
 
 The manually started release workflow verifies the
 embedded multi-image driver archive by size and SHA-256, and every image in it by
-platform, reference, and loaded image ID, signs Windows payloads, MSI, Setup, and Fedora RPM packages, attests
+platform, reference, and loaded image ID, attests
 Linux TAR.GZ, DEB, and RPM artifacts, and publishes the verified matrix as durable
-GitHub Release assets. macOS signing and notarization remain outside this delivery.
+GitHub Release assets. No package is signed, and the release notes say so. The build
+scripts can still sign Windows and RPM packages when `--unsigned` is omitted and a
+certificate or key is available.
 Normal releases are started manually from `main` with a strict SemVer input; after
 all gates pass, the workflow creates the annotated `v<version>` tag and an immutable
 published release automatically. Existing published assets are never overwritten.

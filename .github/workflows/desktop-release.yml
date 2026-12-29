@@ -174,18 +174,6 @@ jobs:
           wix eula accept wix7
           wix extension add -g "WixToolset.BootstrapperApplications.wixext/$env:WIX_VERSION"
           wix extension add -g "WixToolset.Util.wixext/$env:WIX_VERSION"
-      - name: Import Windows release certificate
-        if: runner.os == 'Windows'
-        shell: pwsh
-        env:
-          SIGNING_CERTIFICATE_BASE64: ${{ secrets.WINDOWS_SIGNING_CERTIFICATE_BASE64 }}
-          SIGNING_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_SIGNING_CERTIFICATE_PASSWORD }}
-        run: |
-          if ([string]::IsNullOrWhiteSpace($env:SIGNING_CERTIFICATE_BASE64)) { throw 'Windows signing certificate is not configured' }
-          $certificatePath = "$env:RUNNER_TEMP\tunnelboard-signing.pfx"
-          [IO.File]::WriteAllBytes($certificatePath, [Convert]::FromBase64String($env:SIGNING_CERTIFICATE_BASE64))
-          $password = ConvertTo-SecureString $env:SIGNING_CERTIFICATE_PASSWORD -AsPlainText -Force
-          Import-PfxCertificate -FilePath $certificatePath -CertStoreLocation Cert:\CurrentUser\My -Password $password | Out-Null
       - name: Download official WebView2 Evergreen bootstrapper
         if: runner.os == 'Windows'
         shell: pwsh
@@ -233,11 +221,11 @@ jobs:
           xvfb-run --auto-servernum /usr/bin/tunnelboard --diagnose --diagnostic-output /tmp/tunnelboard-installed-diagnostic.json
           sudo apt-get remove --yes tunnelboard
           test ! -e /usr/bin/tunnelboard
-      - name: Build signed Windows desktop artifacts
+      - name: Build unsigned Windows desktop artifacts
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $arguments = @('scripts/build-desktop.py', '--version', '${{ needs.prepare.outputs.version }}', '--output-dir', 'desktop-artifacts', '--driver-images-dir', 'driver-images')
+          $arguments = @('scripts/build-desktop.py', '--version', '${{ needs.prepare.outputs.version }}', '--output-dir', 'desktop-artifacts', '--driver-images-dir', 'driver-images', '--unsigned')
           if ('${{ needs.prepare.outputs.version }}' -notmatch '-') {
             $arguments += @('--native-package', 'msi', '--native-package', 'setup', '--webview2-bootstrapper', "$env:RUNNER_TEMP\MicrosoftEdgeWebview2Setup.exe")
           }
@@ -259,10 +247,6 @@ jobs:
           $remove = Start-Process msiexec.exe -Wait -PassThru -ArgumentList @('/x', $msi, '/qn', '/norestart')
           if ($remove.ExitCode -ne 0) { throw "MSI removal failed with $($remove.ExitCode)" }
           if (Test-Path "$env:ProgramFiles\TunnelBoard\Application") { throw 'MSI left its application directory behind' }
-      - name: Remove imported Windows certificate file
-        if: always() && runner.os == 'Windows'
-        shell: pwsh
-        run: Remove-Item -LiteralPath "$env:RUNNER_TEMP\tunnelboard-signing.pfx" -Force -ErrorAction SilentlyContinue
       - name: Build unsigned macOS desktop artifact
         if: runner.os == 'macOS'
         run: python scripts/build-desktop.py --version "${{ needs.prepare.outputs.version }}" --output-dir desktop-artifacts --driver-images-dir driver-images --unsigned
@@ -301,7 +285,7 @@ jobs:
       attestations: write
     steps:
       - name: Install Fedora native package toolchain
-        run: dnf install --assumeyes appstream binutils desktop-file-utils gcc gcc-c++ git glibc-langpack-en gnupg2 gobject-introspection-devel gtk3-devel libayatana-appindicator-gtk3-devel patchelf python3-devel python3-pip rpm-build rpm-sign rpmlint tar gzip webkit2gtk4.1-devel xorg-x11-server-Xvfb
+        run: dnf install --assumeyes appstream binutils desktop-file-utils gcc gcc-c++ git glibc-langpack-en gobject-introspection-devel gtk3-devel libayatana-appindicator-gtk3-devel patchelf python3-devel python3-pip rpm-build rpm-sign rpmlint tar gzip webkit2gtk4.1-devel xorg-x11-server-Xvfb
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Trust the mounted checkout in the Fedora container
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
@@ -321,17 +305,10 @@ jobs:
         with:
           name: ${{ matrix.image_artifact }}
           path: driver-images
-      - name: Import RPM release key
-        env:
-          RPM_SIGNING_PRIVATE_KEY_BASE64: ${{ secrets.RPM_SIGNING_PRIVATE_KEY_BASE64 }}
-        run: |
-          test -n "$RPM_SIGNING_PRIVATE_KEY_BASE64"
-          printf '%s' "$RPM_SIGNING_PRIVATE_KEY_BASE64" | base64 --decode | gpg --batch --import
-      - name: Build signed Fedora RPM
+      - name: Build unsigned Fedora RPM
         env:
           NO_AT_BRIDGE: "1"
-          TUNNELBOARD_RPM_GPG_NAME: ${{ secrets.RPM_SIGNING_KEY_NAME }}
-        run: xvfb-run --auto-servernum .venv/bin/python scripts/build-desktop.py --version "${{ needs.prepare.outputs.version }}" --output-dir desktop-artifacts --driver-images-dir driver-images --native-package rpm
+        run: xvfb-run --auto-servernum .venv/bin/python scripts/build-desktop.py --version "${{ needs.prepare.outputs.version }}" --output-dir desktop-artifacts --driver-images-dir driver-images --native-package rpm --unsigned
       - name: Validate RPM policy
         env:
           LANG: C.UTF-8
@@ -435,19 +412,19 @@ jobs:
             *) echo "Unsupported release platform set: $RELEASE_PLATFORMS" >&2; exit 1 ;;
           esac
 
-          jq -e --arg version "$RELEASE_VERSION" --arg commit "$SOURCE_SHA" '.target == "windows-x86_64" and .version == $version and .channel == "release" and .source_commit == $commit and .signed == true and .notarized == false' release-artifacts/*windows-x86_64.build-manifest.json
-          jq -e --arg version "$RELEASE_VERSION" --arg commit "$SOURCE_SHA" '.target == "windows-arm64" and .version == $version and .channel == "release" and .source_commit == $commit and .signed == true and .notarized == false' release-artifacts/*windows-arm64.build-manifest.json
+          jq -e --arg version "$RELEASE_VERSION" --arg commit "$SOURCE_SHA" '.target == "windows-x86_64" and .version == $version and .channel == "release" and .source_commit == $commit and .signed == false and .notarized == false' release-artifacts/*windows-x86_64.build-manifest.json
+          jq -e --arg version "$RELEASE_VERSION" --arg commit "$SOURCE_SHA" '.target == "windows-arm64" and .version == $version and .channel == "release" and .source_commit == $commit and .signed == false and .notarized == false' release-artifacts/*windows-arm64.build-manifest.json
           jq -e --arg version "$RELEASE_VERSION" --arg commit "$SOURCE_SHA" '.target == "linux-x86_64" and .version == $version and .channel == "release" and .source_commit == $commit and .signed == false and .notarized == false' release-artifacts/*linux-x86_64.build-manifest.json
           jq -e --arg version "$RELEASE_VERSION" --arg commit "$SOURCE_SHA" '.target == "linux-arm64" and .version == $version and .channel == "release" and .source_commit == $commit and .signed == false and .notarized == false' release-artifacts/*linux-arm64.build-manifest.json
           jq -e --arg version "$RELEASE_VERSION" --arg commit "$SOURCE_SHA" '.target == "linux-x86_64" and .version == $version and .source_commit == $commit and .package.format == "deb" and .package.signed == false' release-artifacts/*linux-x86_64-deb.package-manifest.json
           jq -e --arg version "$RELEASE_VERSION" --arg commit "$SOURCE_SHA" '.target == "linux-arm64" and .version == $version and .source_commit == $commit and .package.format == "deb" and .package.signed == false' release-artifacts/*linux-arm64-deb.package-manifest.json
-          jq -e --arg version "$RELEASE_VERSION" --arg commit "$SOURCE_SHA" '.target == "linux-x86_64" and .version == $version and .source_commit == $commit and .package.format == "rpm" and .package.signed == true' release-artifacts/*linux-x86_64-rpm.package-manifest.json
-          jq -e --arg version "$RELEASE_VERSION" --arg commit "$SOURCE_SHA" '.target == "linux-arm64" and .version == $version and .source_commit == $commit and .package.format == "rpm" and .package.signed == true' release-artifacts/*linux-arm64-rpm.package-manifest.json
+          jq -e --arg version "$RELEASE_VERSION" --arg commit "$SOURCE_SHA" '.target == "linux-x86_64" and .version == $version and .source_commit == $commit and .package.format == "rpm" and .package.signed == false' release-artifacts/*linux-x86_64-rpm.package-manifest.json
+          jq -e --arg version "$RELEASE_VERSION" --arg commit "$SOURCE_SHA" '.target == "linux-arm64" and .version == $version and .source_commit == $commit and .package.format == "rpm" and .package.signed == false' release-artifacts/*linux-arm64-rpm.package-manifest.json
           if [[ "$RELEASE_VERSION" != *-* ]]; then
-            jq -e --arg version "$RELEASE_VERSION" --arg commit "$SOURCE_SHA" '.target == "windows-x86_64" and .version == $version and .source_commit == $commit and .package.format == "msi" and .package.signed == true' release-artifacts/*windows-x86_64-msi.package-manifest.json
-            jq -e --arg version "$RELEASE_VERSION" --arg commit "$SOURCE_SHA" '.target == "windows-x86_64" and .version == $version and .source_commit == $commit and .package.format == "setup" and .package.signed == true' release-artifacts/*windows-x86_64-setup.package-manifest.json
-            jq -e --arg version "$RELEASE_VERSION" --arg commit "$SOURCE_SHA" '.target == "windows-arm64" and .version == $version and .source_commit == $commit and .package.format == "msi" and .package.signed == true' release-artifacts/*windows-arm64-msi.package-manifest.json
-            jq -e --arg version "$RELEASE_VERSION" --arg commit "$SOURCE_SHA" '.target == "windows-arm64" and .version == $version and .source_commit == $commit and .package.format == "setup" and .package.signed == true' release-artifacts/*windows-arm64-setup.package-manifest.json
+            jq -e --arg version "$RELEASE_VERSION" --arg commit "$SOURCE_SHA" '.target == "windows-x86_64" and .version == $version and .source_commit == $commit and .package.format == "msi" and .package.signed == false' release-artifacts/*windows-x86_64-msi.package-manifest.json
+            jq -e --arg version "$RELEASE_VERSION" --arg commit "$SOURCE_SHA" '.target == "windows-x86_64" and .version == $version and .source_commit == $commit and .package.format == "setup" and .package.signed == false' release-artifacts/*windows-x86_64-setup.package-manifest.json
+            jq -e --arg version "$RELEASE_VERSION" --arg commit "$SOURCE_SHA" '.target == "windows-arm64" and .version == $version and .source_commit == $commit and .package.format == "msi" and .package.signed == false' release-artifacts/*windows-arm64-msi.package-manifest.json
+            jq -e --arg version "$RELEASE_VERSION" --arg commit "$SOURCE_SHA" '.target == "windows-arm64" and .version == $version and .source_commit == $commit and .package.format == "setup" and .package.signed == false' release-artifacts/*windows-arm64-setup.package-manifest.json
           fi
       - name: Verify authenticated Linux provenance
         if: needs.prepare.outputs.platforms == 'all'
@@ -481,7 +458,19 @@ jobs:
               echo
             } > "$notes_file"
             notes+=(--notes-file "$notes_file")
-          elif [ "$RELEASE_PLATFORMS" != all ]; then
+          elif [ "$RELEASE_PLATFORMS" = all ]; then
+            notes_file="$RUNNER_TEMP/release-notes.md"
+            {
+              echo "The packages in this release are not signed."
+              echo
+              echo "- Windows: SmartScreen warns about an unknown publisher the first time the installer runs."
+              echo "- macOS: the application is not notarized; allow its first launch under System Settings, Privacy & Security."
+              echo "- Fedora: the RPM carries no GPG signature."
+              echo "- Every file has a SHA-256 checksum, and the Linux packages carry a build provenance attestation: \`gh attestation verify <file> --repo $GITHUB_REPOSITORY\`."
+              echo
+            } > "$notes_file"
+            notes+=(--notes-file "$notes_file")
+          else
             echo "Unsupported release platform set: $RELEASE_PLATFORMS" >&2
             exit 1
           fi
