@@ -21,6 +21,5 @@ variants are inspected at 16, 20, 24, and 32 pixels. The 64-pixel masters in thi
 directory are used by the desktop runtime to generate status and shutdown frames
 without upscaling.
 
-The product name is spelled exactly `TunnelBoard`. The tagline is `Your multi-VPN
-hub`; neither the product name nor the tagline is embedded in application, favicon,
-or tray artwork.
+The product name is spelled exactly `TunnelBoard`. It has no tagline, and the name is
+not embedded in application, favicon, or tray artwork.
