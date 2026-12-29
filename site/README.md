@@ -95,6 +95,10 @@ rules when it is read, so a visitor never sees a format an earlier script stored
 load `site.css` and `main.js` with a `?v=` hash of their content, which the build
 writes; rebuild after changing a style or a script.
 
+The section shows one operating system at a time, in tabs, and opens the visitor's own.
+`main.js` turns the three panels into tabs; without it the tab list stays hidden and the
+panels are stacked under their headings.
+
 The page has three download states: a published release, no release yet, and
 GitHub unreachable. The last one keeps the static links to the releases page.
 

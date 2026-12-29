@@ -374,42 +374,49 @@
             {{{no_release_text}}}
           </div>
 
-          <div class="platforms">
-            <article class="platform" data-platform="macos">
-              <header>
-                <h3>macOS</h3>
-                <span class="platform__tag" data-current-tag hidden>{{your_system}}</span>
-              </header>
-              <p class="platform__req">{{macos_req}}</p>
-              <ul class="files" data-files>
-                <li><a class="file" href="https://github.com/jhenrique09/tunnelboard/releases"><span>{{macos_file}}</span><span class="file__meta">GitHub Releases</span></a></li>
-              </ul>
-              <p class="platform__note">{{{macos_note}}}</p>
-            </article>
+          <div class="downloads" data-downloads>
+            <div class="tabs" role="tablist" aria-label="{{download_tabs_label}}" data-tabs hidden>
+              <button class="tab" type="button" role="tab" id="tab-macos" aria-controls="panel-macos" data-tab="macos">macOS</button>
+              <button class="tab" type="button" role="tab" id="tab-windows" aria-controls="panel-windows" data-tab="windows">Windows</button>
+              <button class="tab" type="button" role="tab" id="tab-linux" aria-controls="panel-linux" data-tab="linux">Linux</button>
+            </div>
+            <div class="platforms">
+              <article class="platform" id="panel-macos" data-platform="macos">
+                <header>
+                  <h3>macOS</h3>
+                  <span class="platform__tag" data-current-tag hidden>{{your_system}}</span>
+                </header>
+                <p class="platform__req">{{macos_req}}</p>
+                <ul class="files" data-files>
+                  <li><a class="file" href="https://github.com/jhenrique09/tunnelboard/releases"><span>{{macos_file}}</span><span class="file__meta">GitHub Releases</span></a></li>
+                </ul>
+                <p class="platform__note">{{{macos_note}}}</p>
+              </article>
 
-            <article class="platform" data-platform="windows">
-              <header>
-                <h3>Windows</h3>
-                <span class="platform__tag" data-current-tag hidden>{{your_system}}</span>
-              </header>
-              <p class="platform__req">{{windows_req}}</p>
-              <ul class="files" data-files>
-                <li><a class="file" href="https://github.com/jhenrique09/tunnelboard/releases"><span>{{windows_file}}</span><span class="file__meta">GitHub Releases</span></a></li>
-              </ul>
-              <p class="platform__note">{{windows_note}}</p>
-            </article>
+              <article class="platform" id="panel-windows" data-platform="windows">
+                <header>
+                  <h3>Windows</h3>
+                  <span class="platform__tag" data-current-tag hidden>{{your_system}}</span>
+                </header>
+                <p class="platform__req">{{windows_req}}</p>
+                <ul class="files" data-files>
+                  <li><a class="file" href="https://github.com/jhenrique09/tunnelboard/releases"><span>{{windows_file}}</span><span class="file__meta">GitHub Releases</span></a></li>
+                </ul>
+                <p class="platform__note">{{windows_note}}</p>
+              </article>
 
-            <article class="platform" data-platform="linux">
-              <header>
-                <h3>Linux</h3>
-                <span class="platform__tag" data-current-tag hidden>{{your_system}}</span>
-              </header>
-              <p class="platform__req">{{linux_req}}</p>
-              <ul class="files" data-files>
-                <li><a class="file" href="https://github.com/jhenrique09/tunnelboard/releases"><span>{{linux_file}}</span><span class="file__meta">GitHub Releases</span></a></li>
-              </ul>
-              <p class="platform__note">{{linux_note}}</p>
-            </article>
+              <article class="platform" id="panel-linux" data-platform="linux">
+                <header>
+                  <h3>Linux</h3>
+                  <span class="platform__tag" data-current-tag hidden>{{your_system}}</span>
+                </header>
+                <p class="platform__req">{{linux_req}}</p>
+                <ul class="files" data-files>
+                  <li><a class="file" href="https://github.com/jhenrique09/tunnelboard/releases"><span>{{linux_file}}</span><span class="file__meta">GitHub Releases</span></a></li>
+                </ul>
+                <p class="platform__note">{{linux_note}}</p>
+              </article>
+            </div>
           </div>
 
           <div class="after-download">

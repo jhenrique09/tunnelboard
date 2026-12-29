@@ -93,17 +93,54 @@ function enableCopyButtons() {
   }
 }
 
-function markCurrentPlatform() {
+// Turns the three stacked panels into tabs and opens the visitor's own system.
+// The markup works without this: the tab list is hidden until it is usable.
+function enablePlatformTabs() {
+  const root = document.querySelector('[data-downloads]');
+  const list = root?.querySelector('[data-tabs]');
+  if (!root || !list) return;
+  const tabs = [...list.querySelectorAll('[data-tab]')];
+  const panels = new Map(tabs.map((tab) => [tab, root.querySelector(`[data-platform="${tab.dataset.tab}"]`)]));
+  if (tabs.length === 0 || [...panels.values()].some((panel) => !panel)) return;
+
+  const select = (selected, { focus = false } = {}) => {
+    for (const tab of tabs) {
+      const active = tab === selected;
+      tab.setAttribute('aria-selected', String(active));
+      tab.tabIndex = active ? 0 : -1;
+      panels.get(tab).hidden = !active;
+    }
+    if (focus) selected.focus();
+  };
+
+  tabs.forEach((tab, index) => {
+    const panel = panels.get(tab);
+    panel.setAttribute('role', 'tabpanel');
+    panel.setAttribute('aria-labelledby', tab.id);
+    tab.addEventListener('click', () => select(tab));
+    tab.addEventListener('keydown', (event) => {
+      const step = { ArrowRight: 1, ArrowLeft: -1 }[event.key];
+      let target = null;
+      if (step) target = tabs[(index + step + tabs.length) % tabs.length];
+      else if (event.key === 'Home') target = tabs[0];
+      else if (event.key === 'End') target = tabs[tabs.length - 1];
+      if (!target) return;
+      event.preventDefault();
+      select(target, { focus: true });
+    });
+  });
+
   const current = detectPlatform({
     userAgent: navigator.userAgent,
     platform: navigator.userAgentData?.platform ?? navigator.platform ?? '',
   });
-  if (!current) return;
-  const card = document.querySelector(`[data-platform="${current}"]`);
-  if (!card) return;
-  card.classList.add('is-current');
-  const tag = card.querySelector('[data-current-tag]');
+  const currentTab = tabs.find((tab) => tab.dataset.tab === current);
+  const tag = currentTab && panels.get(currentTab).querySelector('[data-current-tag]');
   if (tag) tag.hidden = false;
+
+  root.classList.add('has-tabs');
+  list.hidden = false;
+  select(currentTab ?? tabs[0]);
 }
 
 function releaseStorage() {
@@ -205,5 +242,5 @@ async function showRelease() {
 watchHeader();
 enableLanguageMenu();
 enableCopyButtons();
-markCurrentPlatform();
+enablePlatformTabs();
 showRelease();

@@ -99,6 +99,7 @@
   "guarantee6_text": "Cada conexão tem um contêiner e uma rede privada. Duas conexões nunca compartilham a mesma rede.",
   "download_title": "Download",
   "download_intro": "Os instaladores são publicados nas releases do GitHub.",
+  "download_tabs_label": "Sistema operacional",
   "no_release_title": "Ainda não há versão publicada.",
   "no_release_text": "Enquanto isso, você pode <a href=\"#source-build\">compilar a partir do código-fonte</a>.",
   "your_system": "Seu sistema",

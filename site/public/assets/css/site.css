@@ -925,29 +925,68 @@ pre {
   font-weight: 600;
 }
 
+/* One operating system at a time. Without the script the tab list stays hidden
+   and the three panels are stacked, each under its own heading. */
+
+.downloads.has-tabs {
+  overflow: hidden;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--card);
+}
+
+.tabs {
+  display: flex;
+  gap: 0.25rem;
+  padding-inline: clamp(0.5rem, 2vw, 1rem);
+  border-bottom: 1px solid var(--line-strong);
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+.tab {
+  flex: none;
+  padding: 0.95rem clamp(0.85rem, 2.5vw, 1.25rem);
+  border: 0;
+  border-radius: 0;
+  color: var(--ink-3);
+  background: none;
+  font: inherit;
+  font-size: 1rem;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.tab:hover {
+  color: var(--ink);
+}
+
+.tab[aria-selected="true"] {
+  color: var(--ink);
+  box-shadow: inset 0 -2px 0 var(--accent);
+}
+
+.tab:focus-visible {
+  outline-offset: -3px;
+}
+
 .platforms {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 1rem;
 }
 
-@media (min-width: 56rem) {
-  .platforms {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    align-items: start;
-  }
-}
-
 .platform {
-  padding: 1.5rem;
+  padding: clamp(1.25rem, 3vw, 2rem);
   border: 1px solid var(--line-strong);
   border-radius: var(--radius);
   background: var(--card);
 }
 
-.platform.is-current {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 1px var(--accent);
+.has-tabs .platform {
+  border: 0;
+  border-radius: 0;
+  background: none;
 }
 
 .platform header {
@@ -962,6 +1001,16 @@ pre {
   letter-spacing: -0.02em;
 }
 
+/* The selected tab already names the system. */
+.has-tabs .platform h3 {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 .platform__tag {
   padding: 0.1rem 0.55rem;
   border-radius: 999px;
@@ -971,10 +1020,18 @@ pre {
   font-weight: 500;
 }
 
+.has-tabs .platform__tag {
+  margin-bottom: 0.6rem;
+}
+
 .platform__req {
   margin-top: 0.25rem;
-  color: var(--ink-3);
-  font-size: 0.9375rem;
+  color: var(--ink-2);
+  font-size: 1rem;
+}
+
+.has-tabs .platform__req {
+  margin-top: 0;
 }
 
 .platform__note {
@@ -985,29 +1042,63 @@ pre {
 }
 
 .files {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.75rem;
   margin-top: 1.1rem;
-  border-top: 1px solid var(--line);
+}
+
+@media (min-width: 34rem) {
+  .files {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* Files on the left, what the system needs on the right. */
+@media (min-width: 56rem) {
+  .platform {
+    display: grid;
+    grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr);
+    grid-template-rows: auto auto 1fr;
+    column-gap: clamp(2rem, 5vw, 4rem);
+  }
+
+  .platform header,
+  .platform__req,
+  .platform__note {
+    grid-column: 2;
+  }
+
+  .files {
+    grid-column: 1;
+    grid-row: 1 / -1;
+    align-self: start;
+    margin-top: 0;
+  }
 }
 
 .file {
   display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 1rem;
-  padding: 0.7rem 0;
-  border-bottom: 1px solid var(--line);
+  flex-direction: column;
+  gap: 0.15rem;
+  height: 100%;
+  padding: 0.85rem 1rem;
+  border: 1px solid var(--line-strong);
+  border-radius: 9px;
   color: var(--ink);
   font-size: 0.9375rem;
-  font-weight: 500;
+  font-weight: 600;
   text-decoration: none;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
 }
 
-.file:hover {
-  color: var(--accent);
+a.file:hover {
+  border-color: var(--accent);
+  color: var(--ink);
+  background: var(--accent-soft);
 }
 
 .file__meta {
-  flex: none;
   color: var(--ink-3);
   font-size: 0.8125rem;
   font-weight: 400;
@@ -1018,8 +1109,7 @@ pre {
   font-weight: 400;
 }
 
-.file--pending,
-.file--pending:hover {
+.file--pending {
   color: var(--ink-2);
   font-weight: 400;
 }

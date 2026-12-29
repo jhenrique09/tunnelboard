@@ -20,7 +20,7 @@
     <link rel="icon" href="assets/img/favicon-32.png" type="image/png" sizes="32x32">
     <link rel="apple-touch-icon" href="assets/img/apple-touch-icon.png">
     <link rel="preload" href="assets/fonts/dm-sans-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
-    <link rel="stylesheet" href="assets/css/site.css?v=e26f6dd9359a">
+    <link rel="stylesheet" href="assets/css/site.css?v=4782085b1248">
     <meta property="og:type" content="website">
     <meta property="og:site_name" content="TunnelBoard">
     <meta property="og:title" content="TunnelBoard: several corporate VPNs at the same time">
@@ -47,7 +47,7 @@
         "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }
       }
     </script>
-    <script type="module" src="assets/js/main.js?v=e26f6dd9359a"></script>
+    <script type="module" src="assets/js/main.js?v=4782085b1248"></script>
   </head>
   <body>
     <a class="skip" href="#main">Skip to content</a>
@@ -386,42 +386,49 @@
             Until then, you can <a href="#source-build">build it from source</a>.
           </div>
 
-          <div class="platforms">
-            <article class="platform" data-platform="macos">
-              <header>
-                <h3>macOS</h3>
-                <span class="platform__tag" data-current-tag hidden>Your system</span>
-              </header>
-              <p class="platform__req">macOS 26 or later, Apple silicon and Intel.</p>
-              <ul class="files" data-files>
-                <li><a class="file" href="https://github.com/jhenrique09/tunnelboard/releases"><span>Disk image (.dmg)</span><span class="file__meta">GitHub Releases</span></a></li>
-              </ul>
-              <p class="platform__note">The app is not notarized yet. On first launch, allow it under System Settings, Privacy&nbsp;&amp;&nbsp;Security.</p>
-            </article>
+          <div class="downloads" data-downloads>
+            <div class="tabs" role="tablist" aria-label="Operating system" data-tabs hidden>
+              <button class="tab" type="button" role="tab" id="tab-macos" aria-controls="panel-macos" data-tab="macos">macOS</button>
+              <button class="tab" type="button" role="tab" id="tab-windows" aria-controls="panel-windows" data-tab="windows">Windows</button>
+              <button class="tab" type="button" role="tab" id="tab-linux" aria-controls="panel-linux" data-tab="linux">Linux</button>
+            </div>
+            <div class="platforms">
+              <article class="platform" id="panel-macos" data-platform="macos">
+                <header>
+                  <h3>macOS</h3>
+                  <span class="platform__tag" data-current-tag hidden>Your system</span>
+                </header>
+                <p class="platform__req">macOS 26 or later, Apple silicon and Intel.</p>
+                <ul class="files" data-files>
+                  <li><a class="file" href="https://github.com/jhenrique09/tunnelboard/releases"><span>Disk image (.dmg)</span><span class="file__meta">GitHub Releases</span></a></li>
+                </ul>
+                <p class="platform__note">The app is not notarized yet. On first launch, allow it under System Settings, Privacy&nbsp;&amp;&nbsp;Security.</p>
+              </article>
 
-            <article class="platform" data-platform="windows">
-              <header>
-                <h3>Windows</h3>
-                <span class="platform__tag" data-current-tag hidden>Your system</span>
-              </header>
-              <p class="platform__req">Windows 11, x64 and ARM64.</p>
-              <ul class="files" data-files>
-                <li><a class="file" href="https://github.com/jhenrique09/tunnelboard/releases"><span>Installer or portable ZIP</span><span class="file__meta">GitHub Releases</span></a></li>
-              </ul>
-              <p class="platform__note">The installer is not signed yet, so SmartScreen warns the first time: choose More info, then Run anyway.</p>
-            </article>
+              <article class="platform" id="panel-windows" data-platform="windows">
+                <header>
+                  <h3>Windows</h3>
+                  <span class="platform__tag" data-current-tag hidden>Your system</span>
+                </header>
+                <p class="platform__req">Windows 11, x64 and ARM64.</p>
+                <ul class="files" data-files>
+                  <li><a class="file" href="https://github.com/jhenrique09/tunnelboard/releases"><span>Installer or portable ZIP</span><span class="file__meta">GitHub Releases</span></a></li>
+                </ul>
+                <p class="platform__note">The installer is not signed yet, so SmartScreen warns the first time: choose More info, then Run anyway.</p>
+              </article>
 
-            <article class="platform" data-platform="linux">
-              <header>
-                <h3>Linux</h3>
-                <span class="platform__tag" data-current-tag hidden>Your system</span>
-              </header>
-              <p class="platform__req">Ubuntu and Fedora Workstation 44, x86-64 and ARM64.</p>
-              <ul class="files" data-files>
-                <li><a class="file" href="https://github.com/jhenrique09/tunnelboard/releases"><span>DEB, RPM, or portable TAR.GZ</span><span class="file__meta">GitHub Releases</span></a></li>
-              </ul>
-              <p class="platform__note">The DEB and RPM packages add the app launcher and can be updated and removed with your package manager. The portable TAR.GZ includes its own uninstaller.</p>
-            </article>
+              <article class="platform" id="panel-linux" data-platform="linux">
+                <header>
+                  <h3>Linux</h3>
+                  <span class="platform__tag" data-current-tag hidden>Your system</span>
+                </header>
+                <p class="platform__req">Ubuntu and Fedora Workstation 44, x86-64 and ARM64.</p>
+                <ul class="files" data-files>
+                  <li><a class="file" href="https://github.com/jhenrique09/tunnelboard/releases"><span>DEB, RPM, or portable TAR.GZ</span><span class="file__meta">GitHub Releases</span></a></li>
+                </ul>
+                <p class="platform__note">The DEB and RPM packages add the app launcher and can be updated and removed with your package manager. The portable TAR.GZ includes its own uninstaller.</p>
+              </article>
+            </div>
           </div>
 
           <div class="after-download">

@@ -99,6 +99,7 @@
   "guarantee6_text": "Each connection has one container and one private network. Two connections never share a network.",
   "download_title": "Download",
   "download_intro": "Installers are published in the GitHub releases.",
+  "download_tabs_label": "Operating system",
   "no_release_title": "No version has been published yet.",
   "no_release_text": "Until then, you can <a href=\"#source-build\">build it from source</a>.",
   "your_system": "Your system",
