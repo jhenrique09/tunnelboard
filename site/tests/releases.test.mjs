@@ -224,6 +224,28 @@ function memoryStorage() {
   };
 }
 
+test('drops cached downloads the current rules no longer offer', () => {
+  const storage = memoryStorage();
+  const base = 'https://github.com/jhenrique09/tunnelboard/releases/download/v1.0.0/';
+  const setup = {
+    platform: 'windows', format: 'setup', arch: 'x86_64',
+    name: 'tunnelboard-1.0.0-windows-x86_64-setup.exe', url: `${base}tunnelboard-1.0.0-windows-x86_64-setup.exe`, size: 1,
+  };
+  const msi = {
+    platform: 'windows', format: 'msi', arch: 'x86_64',
+    name: 'tunnelboard-1.0.0-windows-x86_64.msi', url: `${base}tunnelboard-1.0.0-windows-x86_64.msi`, size: 1,
+  };
+  const foreign = { ...setup, url: 'https://example.com/tunnelboard-1.0.0-windows-x86_64-setup.exe' };
+  const result = {
+    state: 'release',
+    release: { version: '1.0.0', downloads: { macos: [], windows: [setup, msi, foreign], linux: [] } },
+  };
+  writeCachedResult(storage, result, 1_000);
+  const cached = readCachedResult(storage, 2_000);
+  assert.deepEqual(cached.release.downloads.windows, [setup]);
+  assert.equal(cached.release.version, '1.0.0');
+});
+
 test('shares a cached answer for its lifetime only', () => {
   const storage = memoryStorage();
   const result = { state: 'none' };

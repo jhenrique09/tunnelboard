@@ -90,6 +90,11 @@ links an asset only when its name matches an artifact produced by
 is a release download of this repository. When the artifact names change, update
 `ASSET_RULES` and its tests together.
 
+The answer is kept in `localStorage` for 15 minutes and is checked against the current
+rules when it is read, so a visitor never sees a format an earlier script stored. Pages
+load `site.css` and `main.js` with a `?v=` hash of their content, which the build
+writes; rebuild after changing a style or a script.
+
 The page has three download states: a published release, no release yet, and
 GitHub unreachable. The last one keeps the static links to the releases page.
 

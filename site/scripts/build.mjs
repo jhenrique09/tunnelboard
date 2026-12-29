@@ -8,6 +8,7 @@
 // It has no dependencies. The generated pages are committed, so hosting the
 // site never needs this script; it only keeps every locale in step.
 
+import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -64,6 +65,16 @@ export function render(template, values, used = new Set()) {
     if (filter) throw new Error(`Unknown template filter: ${filter}`);
     return escapeHtml(value);
   });
+}
+
+// The styles and scripts a page loads. Their combined hash goes into the URLs
+// of the page, so a browser never pairs a new page with a cached older script.
+const VERSIONED_ASSETS = ['assets/css/site.css', 'assets/js/main.js', 'assets/js/releases.js'];
+
+export function assetVersion() {
+  const hash = createHash('sha256');
+  for (const path of VERSIONED_ASSETS) hash.update(readFileSync(join(SITE, 'public', path)));
+  return hash.digest('hex').slice(0, 12);
 }
 
 function readCatalog(code) {
@@ -152,6 +163,7 @@ export function generate() {
     notFound: readFileSync(join(SITE, 'src', '404.html'), 'utf8'),
   };
   const reference = readCatalog(LOCALES[0].code);
+  const version = assetVersion();
   const files = {};
 
   for (const locale of LOCALES) {
@@ -171,6 +183,7 @@ export function generate() {
       canonical: `${ORIGIN}/${locale.path}`,
       og_locale: locale.ogLocale,
       og_image: `${ORIGIN}/${locale.ogImage}`,
+      asset_version: version,
       alternates: alternates(),
       locale_script: localeScript(locale),
       lang_menu: languageMenu(locale, messages),

@@ -116,8 +116,10 @@ function releaseStorage() {
 
 function renderFiles(platform, downloads) {
   const list = document.querySelector(`[data-platform="${platform}"] [data-files]`);
-  if (!list || downloads.length === 0) return;
-  const rows = downloads.map((download) => {
+  // A format this page has no name for is left out, never shown by its key.
+  const named = downloads.filter((download) => Object.hasOwn(messages, `format_${download.format}`));
+  if (!list || named.length === 0) return;
+  const rows = named.map((download) => {
     const primary = PRIMARY_FORMATS[platform].includes(download.format);
     const link = element('a', primary ? 'file' : 'file file--minor');
     link.href = download.url;

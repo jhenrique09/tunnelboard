@@ -180,6 +180,22 @@ function isCacheableResult(result) {
     && typeof result.release?.downloads === 'object';
 }
 
+// A stored answer may have been written by an earlier version of this script,
+// so its downloads are checked against the current rules before they are used.
+function withCurrentDownloads(result) {
+  if (result.state !== 'release') return result;
+  const downloads = {};
+  for (const platform of PLATFORMS) {
+    const entries = Array.isArray(result.release.downloads[platform]) ? result.release.downloads[platform] : [];
+    downloads[platform] = entries.filter((entry) => {
+      const kind = classifyAsset(entry?.name);
+      return kind?.platform === platform && kind.format === entry.format && kind.arch === entry.arch
+        && isReleaseDownloadUrl(entry.url);
+    });
+  }
+  return { ...result, release: { ...result.release, downloads } };
+}
+
 export function readCachedResult(storage, now = Date.now()) {
   try {
     const cached = JSON.parse(storage?.getItem(CACHE_KEY) ?? 'null');
@@ -187,7 +203,7 @@ export function readCachedResult(storage, now = Date.now()) {
       cached && Number.isFinite(cached.at) && now >= cached.at && now - cached.at < CACHE_TTL_MS
       && isCacheableResult(cached.result)
     ) {
-      return cached.result;
+      return withCurrentDownloads(cached.result);
     }
   } catch {
     // Storage can be unavailable or damaged; a fresh request is always correct.

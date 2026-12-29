@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
-import { LOCALES, build, compareCatalogs, escapeHtml, generate, render, scriptJson } from '../scripts/build.mjs';
+import { LOCALES, assetVersion, build, compareCatalogs, escapeHtml, generate, render, scriptJson } from '../scripts/build.mjs';
 
 test('committed pages match the templates and catalogs', () => {
   assert.deepEqual(build({ check: true }), [], 'run "npm --prefix site run build" and commit the result');
@@ -41,9 +41,19 @@ test('only the default page redirects by browser language', () => {
 
 test('translated pages reach shared assets and the other locales', () => {
   const page = generate()['pt-br/index.html'];
-  assert.ok(page.includes('href="../assets/css/site.css"'));
+  assert.ok(page.includes(`href="../assets/css/site.css?v=${assetVersion()}"`));
   assert.ok(page.includes('src="../assets/screenshots/pt-BR/workspace-light.png"'));
   assert.ok(page.includes('<a href="../" hreflang="en" lang="en" data-locale="en">English</a>'));
+});
+
+test('pages load their styles and scripts by a content version', () => {
+  const version = assetVersion();
+  assert.match(version, /^[0-9a-f]{12}$/);
+  for (const locale of LOCALES) {
+    const page = generate()[`${locale.path}index.html`];
+    assert.ok(page.includes(`assets/js/main.js?v=${version}"`), locale.code);
+    assert.ok(page.includes(`assets/css/site.css?v=${version}"`), locale.code);
+  }
 });
 
 test('runtime strings are embedded without the catalog prefix', () => {
