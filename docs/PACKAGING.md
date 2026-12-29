@@ -28,10 +28,10 @@ Native packages use the TunnelBoard identity throughout:
 - application and tray assets: `packaging/icons/`.
 
 The native release matrix is macOS 26 arm64 and x86_64, Ubuntu x86_64 and arm64,
-Fedora Workstation 44 x86_64 and aarch64, and Windows 11 x86_64 and arm64; the MSI
-refuses to install on Windows 10. Normal
-Windows users install the WiX Burn Setup executable; managed environments may deploy its
-MSI directly. Setup follows the Windows display language, in English or
+Fedora Workstation 44 x86_64 and aarch64, and Windows 11 x86_64 and arm64; Setup
+refuses to install on Windows 10. Windows users install the WiX Burn Setup
+executable. The MSI it installs is built and tested with it, but is not published
+on its own. Setup follows the Windows display language, in English or
 Brazilian Portuguese; `/lang 1033` or `/lang 1046` chooses one, and the MSI's own
 messages are in English. Ubuntu uses DEB and Fedora uses RPM packages, all with
 native launcher, icon, dependency, upgrade, and uninstall integration. ZIP and
@@ -71,7 +71,7 @@ For internal testing on another machine, open **Actions > Desktop Build > Run
 workflow**, choose a branch and one platform: `windows-x86_64` (the default),
 `windows-arm64`, `macos-arm64`, `macos-x86_64`, `linux-x86_64`, or `linux-arm64`.
 Only the selected platform and its required driver architecture are built. Windows
-includes ZIP, MSI, and Setup; Linux includes TAR.GZ, DEB, and RPM; macOS includes DMG.
+includes ZIP and Setup; Linux includes TAR.GZ, DEB, and RPM; macOS includes DMG.
 These builds are unsigned and require no release signing secrets. Download the
 `desktop-<platform>` artifact from the completed run's **Artifacts** section; Linux
 RPMs are in `desktop-rpm-<platform>`. Every Linux package is also installed,

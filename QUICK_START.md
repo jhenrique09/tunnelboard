@@ -372,8 +372,8 @@ accepts only these host/target combinations:
 
 | Native host | Target | Artifact |
 | --- | --- | --- |
-| Windows x86_64 | `windows-x86_64` | WiX Setup, MSI, portable ZIP |
-| Windows arm64 | `windows-arm64` | WiX Setup, MSI, portable ZIP |
+| Windows x86_64 | `windows-x86_64` | WiX Setup, portable ZIP |
+| Windows arm64 | `windows-arm64` | WiX Setup, portable ZIP |
 | Ubuntu 22.04 x86_64 | `linux-x86_64` | DEB, portable TAR.GZ |
 | Ubuntu 22.04 arm64 | `linux-arm64` | DEB, portable TAR.GZ |
 | Fedora Workstation 44 x86_64 | `linux-x86_64` | RPM, portable TAR.GZ |
@@ -404,7 +404,8 @@ routing service, or restart a service.
 
 The output contains the package plus `SHA256SUMS`, SBOM, notices, and a build manifest.
 Pass `--native-package deb` on Ubuntu, `--native-package rpm` on Fedora, or both
-`--native-package msi --native-package setup` on Windows. Setup also requires the
+`--native-package msi --native-package setup` on Windows, where the MSI is what Setup
+installs and is not written to the output directory. Setup also requires the
 official Microsoft WebView2 Evergreen bootstrapper through
 `--webview2-bootstrapper PATH`; the build verifies its Microsoft Authenticode signer.
 Verify it again on the same native platform with:

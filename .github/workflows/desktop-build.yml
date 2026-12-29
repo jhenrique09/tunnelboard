@@ -154,12 +154,14 @@ jobs:
       - name: Build Windows desktop artifacts
         if: runner.os == 'Windows'
         shell: pwsh
-        run: python scripts/build-desktop.py --version "${{ env.CI_VERSION }}" --output-dir desktop-artifacts --driver-images-dir driver-images --native-package msi --native-package setup --webview2-bootstrapper "$env:RUNNER_TEMP\MicrosoftEdgeWebview2Setup.exe" --unsigned
+        run: python scripts/build-desktop.py --version "${{ env.CI_VERSION }}" --output-dir desktop-artifacts --driver-images-dir driver-images --native-package msi --native-package setup --webview2-bootstrapper "$env:RUNNER_TEMP\MicrosoftEdgeWebview2Setup.exe" --setup-payload-dir "$env:RUNNER_TEMP\tunnelboard-setup-payload" --unsigned
+      # Setup installs this MSI. It is tested here and is not part of the artifact.
       - name: Install, diagnose, and remove MSI on disposable runner
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $msi = (Resolve-Path 'desktop-artifacts/*.msi').Path
+          if (Test-Path 'desktop-artifacts/*.msi') { throw 'The MSI must not be among the build files' }
+          $msi = (Resolve-Path "$env:RUNNER_TEMP\tunnelboard-setup-payload\*.msi").Path
           $install = Start-Process msiexec.exe -Wait -PassThru -ArgumentList @('/i', $msi, '/qn', '/norestart')
           if ($install.ExitCode -ne 0) { throw "MSI install failed with $($install.ExitCode)" }
           $diagnosticOutput = "$env:RUNNER_TEMP\tunnelboard-installed-diagnostic.json"

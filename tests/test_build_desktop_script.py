@@ -42,6 +42,7 @@ class BuildDesktopScriptTestCase(unittest.TestCase):
             unsigned=True,
             native_package_formats=[],
             webview2_bootstrapper=None,
+            setup_payload_directory=None,
             replace_existing=True,
         )
 
@@ -83,11 +84,16 @@ class BuildDesktopScriptTestCase(unittest.TestCase):
                     "setup",
                     "--webview2-bootstrapper",
                     str(bootstrapper),
+                    "--setup-payload-dir",
+                    str(ROOT / "payload"),
                 ]
             )
 
         self.assertEqual(result, 0)
         self.assertEqual(build.call_args.kwargs["native_package_formats"], ["msi", "setup"])
+        self.assertEqual(
+            build.call_args.kwargs["setup_payload_directory"], ROOT / "payload"
+        )
         self.assertEqual(build.call_args.kwargs["webview2_bootstrapper"], bootstrapper)
         self.assertTrue(build.call_args.kwargs["replace_existing"])
 

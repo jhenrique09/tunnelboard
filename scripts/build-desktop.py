@@ -54,12 +54,20 @@ def parser() -> argparse.ArgumentParser:
         action="append",
         choices=("deb", "rpm", "msi", "setup"),
         default=[],
-        help="additional native package format (repeatable)",
+        help=(
+            "additional native package format (repeatable); with setup, the msi is "
+            "only its payload and is not written to the output directory"
+        ),
     )
     result.add_argument(
         "--webview2-bootstrapper",
         type=Path,
         help="official Microsoft WebView2 Evergreen bootstrapper for Windows setup",
+    )
+    result.add_argument(
+        "--setup-payload-dir",
+        type=Path,
+        help="directory that keeps the MSI built for Windows setup, for testing",
     )
     return result
 
@@ -76,6 +84,7 @@ def main(arguments: list[str] | None = None) -> int:
             unsigned=options.unsigned,
             native_package_formats=options.native_package,
             webview2_bootstrapper=options.webview2_bootstrapper,
+            setup_payload_directory=options.setup_payload_dir,
             replace_existing=options.unsigned and options.driver_images_dir is None,
         )
     except (OSError, TunnelBoardError) as error:

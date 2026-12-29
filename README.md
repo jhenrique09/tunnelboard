@@ -73,7 +73,7 @@ You need a running container engine: **Docker** with Compose v2, **OrbStack**, o
 | System | Architectures | Package |
 | --- | --- | --- |
 | macOS 26 or later | Apple silicon, Intel | `.dmg` |
-| Windows 11 | x64, ARM64 | `-setup.exe`, or `.msi` and portable `.zip` |
+| Windows 11 | x64, ARM64 | `-setup.exe`, or portable `.zip` |
 | Ubuntu | x86-64, ARM64 | `.deb`, or portable `.tar.gz` |
 | Fedora Workstation 44 | x86-64, ARM64 | `.rpm`, or portable `.tar.gz` |
 

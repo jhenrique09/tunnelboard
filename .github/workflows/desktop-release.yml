@@ -227,14 +227,16 @@ jobs:
         run: |
           $arguments = @('scripts/build-desktop.py', '--version', '${{ needs.prepare.outputs.version }}', '--output-dir', 'desktop-artifacts', '--driver-images-dir', 'driver-images', '--unsigned')
           if ('${{ needs.prepare.outputs.version }}' -notmatch '-') {
-            $arguments += @('--native-package', 'msi', '--native-package', 'setup', '--webview2-bootstrapper', "$env:RUNNER_TEMP\MicrosoftEdgeWebview2Setup.exe")
+            $arguments += @('--native-package', 'msi', '--native-package', 'setup', '--webview2-bootstrapper', "$env:RUNNER_TEMP\MicrosoftEdgeWebview2Setup.exe", '--setup-payload-dir', "$env:RUNNER_TEMP\tunnelboard-setup-payload")
           }
           & python @arguments
+      # Setup installs this MSI. It is tested here and never published.
       - name: Install, diagnose, and remove MSI on disposable runner
         if: runner.os == 'Windows' && !contains(needs.prepare.outputs.version, '-')
         shell: pwsh
         run: |
-          $msi = (Resolve-Path 'desktop-artifacts/*.msi').Path
+          if (Test-Path 'desktop-artifacts/*.msi') { throw 'The MSI must not be among the published files' }
+          $msi = (Resolve-Path "$env:RUNNER_TEMP\tunnelboard-setup-payload\*.msi").Path
           $install = Start-Process msiexec.exe -Wait -PassThru -ArgumentList @('/i', $msi, '/qn', '/norestart')
           if ($install.ExitCode -ne 0) { throw "MSI install failed with $($install.ExitCode)" }
           $diagnosticOutput = "$env:RUNNER_TEMP\tunnelboard-installed-diagnostic.json"
@@ -421,9 +423,7 @@ jobs:
           jq -e --arg version "$RELEASE_VERSION" --arg commit "$SOURCE_SHA" '.target == "linux-x86_64" and .version == $version and .source_commit == $commit and .package.format == "rpm" and .package.signed == false' release-artifacts/*linux-x86_64-rpm.package-manifest.json
           jq -e --arg version "$RELEASE_VERSION" --arg commit "$SOURCE_SHA" '.target == "linux-arm64" and .version == $version and .source_commit == $commit and .package.format == "rpm" and .package.signed == false' release-artifacts/*linux-arm64-rpm.package-manifest.json
           if [[ "$RELEASE_VERSION" != *-* ]]; then
-            jq -e --arg version "$RELEASE_VERSION" --arg commit "$SOURCE_SHA" '.target == "windows-x86_64" and .version == $version and .source_commit == $commit and .package.format == "msi" and .package.signed == false' release-artifacts/*windows-x86_64-msi.package-manifest.json
             jq -e --arg version "$RELEASE_VERSION" --arg commit "$SOURCE_SHA" '.target == "windows-x86_64" and .version == $version and .source_commit == $commit and .package.format == "setup" and .package.signed == false' release-artifacts/*windows-x86_64-setup.package-manifest.json
-            jq -e --arg version "$RELEASE_VERSION" --arg commit "$SOURCE_SHA" '.target == "windows-arm64" and .version == $version and .source_commit == $commit and .package.format == "msi" and .package.signed == false' release-artifacts/*windows-arm64-msi.package-manifest.json
             jq -e --arg version "$RELEASE_VERSION" --arg commit "$SOURCE_SHA" '.target == "windows-arm64" and .version == $version and .source_commit == $commit and .package.format == "setup" and .package.signed == false' release-artifacts/*windows-arm64-setup.package-manifest.json
           fi
       - name: Verify authenticated Linux provenance

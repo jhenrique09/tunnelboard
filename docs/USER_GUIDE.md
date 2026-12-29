@@ -42,8 +42,7 @@ Privacy & Security**, find the message about TunnelBoard, and allow it.
 
 Windows 11. Download the `-setup.exe` for `windows-x86_64` or `windows-arm64` and run it.
 The installer is not signed yet, so SmartScreen warns the first time: choose **More info**,
-then **Run anyway**. The `.msi` is meant for managed deployments, and the `.zip` runs without
-installing.
+then **Run anyway**. The `.zip` runs without installing.
 
 ### Linux
 

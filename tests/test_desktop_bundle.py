@@ -701,6 +701,9 @@ Load command 9
         self.assertIn("wix eula accept wix7", source)
         self.assertIn("--native-package', 'msi'", source)
         self.assertIn("--native-package', 'setup'", source)
+        self.assertIn("'--setup-payload-dir', \"$env:RUNNER_TEMP\\tunnelboard-setup-payload\"", source)
+        self.assertIn("The MSI must not be among the published files", source)
+        self.assertNotIn("Resolve-Path 'desktop-artifacts/*.msi'", source)
         self.assertIn("--native-package deb", source)
         self.assertIn("--native-package rpm", source)
         self.assertIn("desktop-artifacts/tunnelboard_*.deb", source)
@@ -1350,6 +1353,22 @@ class ChecksumFileTestCase(unittest.TestCase):
                 path.read_bytes(),
                 f"{'a' * 64}  one.zip\n{'b' * 64}  two.msi\n".encode(),
             )
+
+
+class SetupPayloadTestCase(unittest.TestCase):
+    def test_setup_publishes_without_the_msi_it_installs(self):
+        from types import SimpleNamespace
+
+        from tunnelboard.desktop_packaging import split_setup_payloads
+
+        msi = SimpleNamespace(format="msi")
+        setup = SimpleNamespace(format="setup")
+        deb = SimpleNamespace(format="deb")
+
+        self.assertEqual(split_setup_payloads((msi, setup)), ((setup,), (msi,)))
+        self.assertEqual(split_setup_payloads((msi,)), ((msi,), ()))
+        self.assertEqual(split_setup_payloads((deb,)), ((deb,), ()))
+        self.assertEqual(split_setup_payloads(()), ((), ()))
 
 
 class NativePackageManifestTestCase(unittest.TestCase):

@@ -23,7 +23,7 @@ import zipfile
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterable, Iterator, Mapping, Sequence
+from typing import Any, Iterable, Iterator, Mapping, Sequence
 
 from .app_paths import ApplicationPaths, RuntimeEnvironment
 from .driver_bundles import build_driver_bundles, source_commit
@@ -1680,6 +1680,22 @@ def publish_desktop_deliverables(
         os.replace(source, destination)
 
 
+def split_setup_payloads(
+    results: Sequence[Any],
+) -> tuple[tuple[Any, ...], tuple[Any, ...]]:
+    """Separate the packages to publish from the ones Windows Setup installs.
+
+    Setup carries the MSI inside it, so the MSI is published only when it was
+    built without Setup.
+    """
+    setup_built = any(result.format == "setup" for result in results)
+    payloads = tuple(
+        result for result in results if setup_built and result.format == "msi"
+    )
+    published = tuple(result for result in results if result not in payloads)
+    return published, payloads
+
+
 def build_desktop_release(
     *,
     root: Path,
@@ -1690,9 +1706,14 @@ def build_desktop_release(
     target: DesktopTarget | None = None,
     native_package_formats: Sequence[str] = (),
     webview2_bootstrapper: Path | None = None,
+    setup_payload_directory: Path | None = None,
     replace_existing: bool = False,
 ) -> Path:
-    """Build, smoke-test, package and verify one native desktop release."""
+    """Build, smoke-test, package and verify one native desktop release.
+
+    Windows Setup installs the MSI, so a build of both publishes Setup only. The
+    MSI is kept, for an installation test, only in ``setup_payload_directory``.
+    """
     selected_target = target or DesktopTarget.detect()
     detected_target = DesktopTarget.detect()
     if selected_target != detected_target:
@@ -1966,6 +1987,7 @@ def build_desktop_release(
                     else None
                 ),
             )
+        published_results, setup_payloads = split_setup_payloads(native_results)
         build_manifest = {
             **build_info,
             "signed": signed,
@@ -1977,7 +1999,9 @@ def build_desktop_release(
             "artifact_entries": verification["entries"],
             "bundle_inventory": bundle_inventory,
             "frozen_diagnostic": diagnostic_result,
-            "native_packages": [result.manifest_entry() for result in native_results],
+            "native_packages": [
+                result.manifest_entry() for result in published_results
+            ],
         }
         manifest_name = f"tunnelboard-{version}-{selected_target.name}.build-manifest.json"
         sbom_name = f"tunnelboard-{version}-{selected_target.name}.sbom.json"
@@ -1985,7 +2009,7 @@ def build_desktop_release(
         checksums_name = f"tunnelboard-{version}-{selected_target.name}.SHA256SUMS"
         staged_manifest = staging / manifest_name
         write_json(staged_manifest, build_manifest)
-        for result in native_results:
+        for result in published_results:
             package_manifest = staging / (
                 f"tunnelboard-{version}-{selected_target.name}-"
                 f"{result.format}.package-manifest.json"
@@ -2025,7 +2049,7 @@ def build_desktop_release(
                 (verification["sha256"], artifact_name),
                 *(
                     (file_sha256(result.artifact), result.artifact.name)
-                    for result in native_results
+                    for result in published_results
                 ),
             ),
         )
@@ -2040,10 +2064,18 @@ def build_desktop_release(
         publish_desktop_deliverables(
             (
                 *sidecars,
-                *(result.artifact for result in native_results),
+                *(result.artifact for result in published_results),
                 staged_artifact,
             ),
             output,
             replace_existing=replace_existing,
         )
+        if setup_payload_directory is not None and setup_payloads:
+            payload_output = setup_payload_directory.resolve()
+            payload_output.mkdir(parents=True, exist_ok=True)
+            for result in setup_payloads:
+                # The directory may be on another volume, where a rename fails.
+                destination = payload_output / result.artifact.name
+                destination.unlink(missing_ok=True)
+                shutil.move(result.artifact, destination)
     return output / f"tunnelboard-{version}-{selected_target.name}.build-manifest.json"

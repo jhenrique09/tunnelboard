@@ -215,12 +215,14 @@ class ReleaseWorkflowPlatformTestCase(unittest.TestCase):
             "and .source_commit == $commit and .signed == false",
             '.target == "linux-arm64" and .version == $version and .source_commit == $commit '
             'and .package.format == "rpm" and .package.signed == false',
-            '.package.format == "msi" and .package.signed == false',
+            '.package.format == "setup" and .package.signed == false',
             '.package.format == "deb" and .package.signed == false',
         ):
             with self.subTest(check=check):
                 self.assertIn(check, full)
                 self.assertNotIn(check, macos)
+        # Setup installs the MSI, which is tested but never published.
+        self.assertNotIn('.package.format == "msi"', verify)
         provenance = publish.split("- name: Verify authenticated Linux provenance\n", 1)[1].split(
             "      - name:", 1
         )[0]
