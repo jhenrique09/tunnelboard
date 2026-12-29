@@ -221,10 +221,18 @@ class ReleaseWorkflowPlatformTestCase(unittest.TestCase):
             with self.subTest(check=check):
                 self.assertIn(check, full)
                 self.assertNotIn(check, macos)
-        provenance = publish.split("- name: Verify authenticated Linux provenance\n", 1)[1]
+        provenance = publish.split("- name: Verify authenticated Linux provenance\n", 1)[1].split(
+            "      - name:", 1
+        )[0]
         self.assertTrue(
             provenance.startswith("        if: needs.prepare.outputs.platforms == 'all'\n")
         )
+        # `gh attestation verify` accepts one file, so each artifact has its own call.
+        self.assertEqual(provenance.count("gh attestation verify"), 1)
+        self.assertIn('gh attestation verify "$artifact" --repo "$GITHUB_REPOSITORY"', provenance)
+        for pattern in ("tunnelboard-*-linux-*.tar.gz", "tunnelboard_*.deb", "*.rpm"):
+            with self.subTest(pattern=pattern):
+                self.assertIn(f"release-artifacts/{pattern}", provenance)
 
     def test_a_release_is_unsigned_and_says_so(self):
         self.assertNotIn("secrets.", self.source)

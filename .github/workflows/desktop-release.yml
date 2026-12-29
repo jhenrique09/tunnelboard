@@ -429,9 +429,14 @@ jobs:
       - name: Verify authenticated Linux provenance
         if: needs.prepare.outputs.platforms == 'all'
         run: |
-          gh attestation verify release-artifacts/tunnelboard-*-linux-*.tar.gz --repo "$GITHUB_REPOSITORY"
-          gh attestation verify release-artifacts/tunnelboard_*.deb --repo "$GITHUB_REPOSITORY"
-          gh attestation verify release-artifacts/*.rpm --repo "$GITHUB_REPOSITORY"
+          set -euo pipefail
+          # The command takes one file. A pattern without a match stays literal and fails.
+          for artifact in \
+            release-artifacts/tunnelboard-*-linux-*.tar.gz \
+            release-artifacts/tunnelboard_*.deb \
+            release-artifacts/*.rpm; do
+            gh attestation verify "$artifact" --repo "$GITHUB_REPOSITORY"
+          done
         env:
           GH_TOKEN: ${{ github.token }}
       - name: Publish immutable GitHub Release
