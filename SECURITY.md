@@ -108,8 +108,8 @@ deviation from any of them is a vulnerability.
 - Subprocess arguments are passed as arrays; no shell is invoked for values that
   originate from configuration or the user.
 
-See the security model and architecture sections of the [README](README.md) for the
-surrounding design.
+See [Architecture](docs/ARCHITECTURE.md) for the surrounding design, starting with its
+[security model](docs/ARCHITECTURE.md#security-model).
 
 ## Safe harbour
 

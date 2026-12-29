@@ -211,8 +211,8 @@ explicit command from the operator.
 - Keep examples consistent with the implementation and with
   `clients.example.json`.
 - Prefer official upstream documentation for version-sensitive behavior.
-- When changing a generated field, update the README, templates, tests, and example
-  configuration together.
+- When changing a generated field, update the documentation under `docs/`, templates,
+  tests, and example configuration together.
 - Keep future ideas in `FUTURE_FEATURES.md` (private docs repository), not in current
   acceptance
   criteria.

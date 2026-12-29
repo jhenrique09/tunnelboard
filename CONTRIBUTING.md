@@ -49,7 +49,7 @@ separate, planned feature. Open an issue before contributing to it.
 
 ## Development setup
 
-Requirements are listed in the [README](README.md) and in detail in
+Requirements are listed in [Development](docs/DEVELOPMENT.md#requirements) and in detail in
 [QUICK_START.md](QUICK_START.md). In short you need Python 3.11 or newer, Node.js
 26 LTS and npm, a Docker-compatible container runtime, Git, and Go 1.27 if you
 build native desktop artifacts.
@@ -170,8 +170,9 @@ State in the pull request which checks you ran and which you could not run, and 
 - Do not amend, squash, rebase, or reset commits that are already pushed unless a
   maintainer asks for it.
 - Keep examples consistent with the implementation and with
-  `clients.example.json`. When you change a generated field, update the README,
-  templates, tests, and example configuration together.
+  `clients.example.json`. When you change a generated field, update the
+  [documentation](docs/CONFIGURATION.md), templates, tests, and example configuration
+  together.
 - Branch from `main` and target `main`.
 - Fill in the pull request template. Describe the behaviour before and after, the
   invariants your change touches, and the validation you ran.

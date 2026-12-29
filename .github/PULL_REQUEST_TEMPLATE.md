@@ -40,7 +40,7 @@ services, alter host routes, or create a TUN interface.
 - [ ] No profile, certificate, private key, `.env` file, database, or generated
       artifact is tracked; no ignore rule was bypassed
 - [ ] Commits are atomic and written in English in the imperative mood
-- [ ] README, templates, tests, and `clients.example.json` were updated together if a
-      generated field changed
+- [ ] Documentation, templates, tests, and `clients.example.json` were updated together
+      if a generated field changed
 - [ ] This is not a fix for an undisclosed vulnerability (those go through
       [SECURITY.md](../SECURITY.md) first)
