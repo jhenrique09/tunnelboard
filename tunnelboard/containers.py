@@ -51,6 +51,7 @@ from .runtime import (
     RuntimeAvailability,
     inspect_runtime_availability,
     resolve_runtime,
+    rootful_switch,
     runtime_command_timeout,
 )
 from .tunnel import (
@@ -475,8 +476,7 @@ class ContainerService:
         if not trust.trusted:
             raise TunnelBoardError(trust.reason or "the driver image could not be verified")
 
-    @staticmethod
-    def _require_device_access(runtime: RuntimeAdapter, client: Client) -> None:
+    def _require_device_access(self, runtime: RuntimeAdapter, client: Client) -> None:
         """Refuse a driver whose device rules a rootless runtime cannot grant.
 
         The runtime refuses the container itself, with an error that names neither
@@ -484,15 +484,14 @@ class ContainerService:
         """
         if not (runtime.rootless and client.descriptor.device_cgroup_rules):
             return
+        code = {
+            "machine": "error.runtime_rootless_machine",
+            "system": "error.runtime_rootless_system",
+        }.get(rootful_switch(runtime, self.system), "error.runtime_rootless")
         raise TunnelBoardError(
             f"{client.descriptor.label} needs device access that rootless "
             f"{runtime.kind.title()} cannot grant",
-            operator_message=Message(
-                "error.runtime_rootless_machine"
-                if runtime.remote
-                else "error.runtime_rootless",
-                {"driver": client.descriptor.label},
-            ),
+            operator_message=Message(code, {"driver": client.descriptor.label}),
         )
 
     def _load_kernel_modules(self, runtime: RuntimeAdapter, client: Client) -> None:

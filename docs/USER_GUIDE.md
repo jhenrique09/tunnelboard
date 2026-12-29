@@ -29,6 +29,10 @@ not open.
 
 Fortinet connections need a container engine that runs as root. On Windows and macOS,
 TunnelBoard offers to switch the Podman machine to rootful mode, after you confirm it.
+On Linux, it offers to set up a Podman service that runs as root and that only your
+account can use, after you confirm it and enter an administrator password. From then
+on, any program running under your account can use that service to act as
+administrator on the computer. Uninstalling TunnelBoard removes it.
 
 ### macOS
 

@@ -23,7 +23,7 @@
   import WorkspaceBar from '#lib/components/WorkspaceBar.svelte';
   import OperationProgressBanner from '#lib/components/OperationProgressBanner.svelte';
   import { userFacingError } from '#lib/userError.ts';
-  import { ROOTLESS_MACHINE_ERROR } from '#lib/rootlessRuntime.ts';
+  import { offersRootfulSwitch } from '#lib/rootlessRuntime.ts';
   import { RuntimeController } from '#lib/dashboard/runtimeController.ts';
   import { credentialSaveNotices } from '#lib/vpnTypes.ts';
   import { unsupportedHostRouting } from '#lib/backendNotices.ts';
@@ -321,7 +321,7 @@
             <button class="button secondary" onclick={() => dashboard.retryFailedRead()}>{t('common_retry')}</button>
           {:else}
             <div class="banner-actions">
-              {#if dashboard.failureCode === ROOTLESS_MACHINE_ERROR}
+              {#if offersRootfulSwitch(dashboard.failureCode)}
                 <button class="button" disabled={dashboard.connectionActionsBusy} onclick={() => containerEngine.enableRootful()}>{t('rootful_action')}</button>
               {/if}
               <button class="button secondary" onclick={() => dashboard.clearFailure()}>{t('common_dismiss')}</button>

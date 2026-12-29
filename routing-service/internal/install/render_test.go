@@ -112,3 +112,40 @@ func TestWindowsToolsFollowTheSystemDirectory(t *testing.T) {
 		}
 	}
 }
+
+func TestPodmanSocketIsReachableOnlyByItsOwner(t *testing.T) {
+	result := string(PodmanSocketUnit("1000"))
+	for _, expected := range []string{
+		"ListenStream=/run/tunnelboard-podman/podman.sock\n",
+		"SocketUser=1000\n",
+		"SocketMode=0600\n",
+		"DirectoryMode=0711\n",
+		"WantedBy=sockets.target\n",
+	} {
+		if !strings.Contains(result, expected) {
+			t.Fatalf("socket unit is missing %q", expected)
+		}
+	}
+	if strings.Contains(result, "SocketGroup=") {
+		t.Fatal("the socket is shared with a group")
+	}
+	if owner := PodmanSocketOwner([]byte(result)); owner != "1000" {
+		t.Fatalf("owner read back as %q", owner)
+	}
+	if owner := PodmanSocketOwner([]byte("[Socket]\n")); owner != "" {
+		t.Fatalf("a unit without an owner read back as %q", owner)
+	}
+}
+
+func TestPodmanServiceKeepsContainersWhenItExits(t *testing.T) {
+	result := string(PodmanServiceUnit("/usr/bin/podman"))
+	for _, expected := range []string{
+		"Requires=tunnelboard-podman.socket\n",
+		"KillMode=process\n",
+		"ExecStart=/usr/bin/podman system service\n",
+	} {
+		if !strings.Contains(result, expected) {
+			t.Fatalf("service unit is missing %q", expected)
+		}
+	}
+}

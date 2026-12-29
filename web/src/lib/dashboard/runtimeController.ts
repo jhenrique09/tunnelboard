@@ -21,7 +21,8 @@ export class RuntimeController {
     if (this.dashboard.rootfulSwitching) return;
     this.dialogs.confirm({
       title: t('rootful_title'),
-      message: t('rootful_message'),
+      // On a Linux host the switch needs an administrator and has other effects.
+      message: t(this.dashboard.containerRuntime?.system_service ? 'rootful_message_system' : 'rootful_message'),
       confirmLabel: t('rootful_action'),
       action: () => void this.performEnableRootful()
     });

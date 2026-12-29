@@ -181,6 +181,18 @@ one matching official precompiled sing-box executable. Explicit setup verifies a
 installs both together; runtime download, compilation, `PATH` discovery, and adoption
 of a host sing-box installation are forbidden.
 
+A driver that needs device access cannot start on rootless Podman. In a Podman
+machine the application changes the machine's mode. On a Linux host there is no
+machine, so the packaged routing-service executable, run once through `pkexec` after
+the operator confirms, writes two systemd units of its own: a socket at
+`/run/tunnelboard-podman/podman.sock` that only that operator's account can open, and
+the `podman system service` that answers on it as root. The application then points
+Podman at that socket through `CONTAINER_HOST`, unless the operator already selected
+an engine with `CONTAINER_HOST`, `DOCKER_HOST`, or `CONTAINER_CONNECTION`. Access to
+the socket is equivalent to administrator access, which the confirmation states. The
+system's own `podman.socket` and the operator's rootless containers are not changed,
+and package removal deletes both units.
+
 Routing Service 17 or newer rejects startup when an existing TUN or controller
 belongs to an unsupervised process. It also reports an unexpected sing-box exit as
 a routing failure. Update the service explicitly through the application after

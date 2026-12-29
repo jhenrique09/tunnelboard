@@ -260,6 +260,10 @@ describe('localized presentation helpers', () => {
     applyLocale('en');
     expect(formatMessage('error.runtime_rootless_machine', { driver: 'Fortinet SSL VPN' }))
       .toBe('Fortinet SSL VPN does not work with Podman in rootless mode. Enable rootful mode to start this connection.');
+    expect(formatMessage('error.runtime_rootless_system', { driver: 'Fortinet SSL VPN' }))
+      .toBe('Fortinet SSL VPN does not work with Podman in rootless mode. Enable rootful mode to start this connection.');
+    expect(formatMessage('error.podman_rootful_declined'))
+      .toBe('Rootful mode was not enabled, because the administrator authorization was not given.');
   });
 
   it('localizes every uninstall preparation phase', () => {

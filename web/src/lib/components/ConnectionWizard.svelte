@@ -6,7 +6,7 @@
   import { TunnelBoardClient } from '#lib/api/client.ts';
   import type { AuthChallenge, AuthMethod, ContainerRuntimeStatus, DriverInfo, OperationRecord, RouteChangeReview, VpnSummary } from '#lib/api/types.ts';
   import { userFacingError } from '#lib/userError.ts';
-  import { ROOTLESS_MACHINE_ERROR, rootlessBlock } from '#lib/rootlessRuntime.ts';
+  import { offersRootfulSwitch, rootlessBlock } from '#lib/rootlessRuntime.ts';
   import { formatList, formatMessage, formatNumber, t } from '#lib/i18n.ts';
   import {
     authLabel,
@@ -364,8 +364,8 @@
         </label>
         {#if blocked && driver}
           <div class="engine-warning" role="status">
-            <p>{t(blocked === 'machine' ? 'rootful_wizard_machine' : 'rootful_wizard_host', { driver: driver.label })}</p>
-            {#if blocked === 'machine'}{@render rootfulButton()}{/if}
+            <p>{t(blocked === 'host' ? 'rootful_wizard_host' : 'rootful_wizard_machine', { driver: driver.label })}</p>
+            {#if blocked !== 'host'}{@render rootfulButton()}{/if}
           </div>
         {/if}
         <label>
@@ -475,7 +475,7 @@
         </div>
       {/if}
       {#if error}<p class="error error-box" role="alert">{error}</p>{/if}
-      {#if error && blocked === 'machine' && operation?.error_code === ROOTLESS_MACHINE_ERROR}
+      {#if error && blocked && blocked !== 'host' && offersRootfulSwitch(operation?.error_code)}
         <div class="engine-warning">{@render rootfulButton()}</div>
       {/if}
       {#if error && persisted}

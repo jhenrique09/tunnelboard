@@ -96,6 +96,7 @@ from .route_sync_service import RouteSyncNotification, RouteSyncService
 from .service_probes import ServiceProbeScheduler, ServiceProbeStateStore, default_service_probe_service
 from .routing_service import (
     RoutingServiceClient,
+    enable_rootful_podman,
     routing_service_config_sha256,
 )
 from .unavailable_page import (
@@ -112,6 +113,7 @@ from .runtime import (
     RuntimeUnavailableError,
     default_runner,
     resolve_runtime,
+    rootful_switch,
 )
 from .services import DEFAULT_SERVICE_LOG_TAIL, MAX_SERVICE_LOG_TAIL, native_service_logs
 from .storage import ConfigRepository
@@ -497,6 +499,8 @@ class TunnelBoardApplication:
             ),
         )
         self.podman_machine_factory = PodmanMachine
+        self.system = platform.system()
+        self.system_podman_enabler = lambda: enable_rootful_podman(paths=self.paths)
         self.route_activation = RouteActivationCoordinator(
             self.route_apply,
             self.containers,
@@ -2651,11 +2655,13 @@ class TunnelBoardApplication:
         }
 
     def enable_rootful_podman(self):
-        """Switch the operator's Podman machine to rootful mode, once they confirmed.
+        """Switch the operator's Podman to rootful mode, once they confirmed.
 
-        Every container in the machine stops with it. TunnelBoard stops its own
-        connections first, so their drivers can clean up, and starts them again
-        afterwards; the two modes keep separate images, so those are imported again.
+        In a Podman machine every container stops with it. On a Linux host an
+        administrator authorises a rootful service for this account and nothing
+        else stops. Either way TunnelBoard stops its own connections first, so their
+        drivers can clean up, and starts them again afterwards; the two modes keep
+        separate images, so those are imported again.
         """
         settings = load_settings(self.config_path)
         keys = ("routing", *(f"connection:{client.name}" for client in settings.clients))
@@ -2663,10 +2669,15 @@ class TunnelBoardApplication:
         def work(update):
             settings = load_settings(self.config_path)
             runtime = self.runtime_resolver(settings.container_runtime)
-            if runtime.kind != "podman" or not (runtime.rootless and runtime.remote):
+            switch = rootful_switch(runtime, self.system)
+            if switch is None:
                 return {"changed": False, "restarted_connections": 0, "failed_connections": []}
-            machine = self.podman_machine_factory(runtime.executable)
-            name = machine.name()
+            if switch == "machine":
+                machine = self.podman_machine_factory(runtime.executable)
+                name = machine.name()
+                enable = lambda: machine.enable_rootful(name)
+            else:
+                enable = self.system_podman_enabler
             running = set(self._running_names(settings))
             active = tuple(client for client in settings.clients if client.name in running)
             names = tuple(client.name for client in active)
@@ -2682,11 +2693,11 @@ class TunnelBoardApplication:
                     self.containers.wait_stopped(settings, active)
                     self.states.confirm_expected_reconnections(names)
                 update("switching_podman", "operation.podman.switching")
-                machine.enable_rootful(name)
+                enable()
                 self.containers.invalidate_runtime_cache()
                 if self.runtime_resolver(settings.container_runtime).rootless:
                     raise TunnelBoardError(
-                        "Podman is still rootless after the machine was changed",
+                        "Podman is still rootless after the change",
                         operator_message=Message("error.podman_rootful_failed", {}),
                     )
             except Exception:

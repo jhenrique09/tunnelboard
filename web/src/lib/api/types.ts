@@ -210,6 +210,8 @@ export interface ContainerRuntimeStatus {
   rootless?: boolean;
   /** Rootless in a machine Podman manages, whose mode TunnelBoard can change. */
   machine?: boolean;
+  /** Rootless on a Linux host, where TunnelBoard can set up a rootful Podman service. */
+  system_service?: boolean;
 }
 
 /** Who owns a route: the operator, or synchronization with the VPN's offered networks. */

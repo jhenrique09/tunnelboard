@@ -19,9 +19,13 @@ from tunnelboard.runtime import (
     RuntimeUnavailableError,
     inspect_docker,
     inspect_podman,
+    SYSTEM_PODMAN_URL,
     inspect_runtime_availability,
     resolve_runtime,
+    rootful_switch,
     runtime_executable,
+    select_system_podman,
+    system_podman_ready,
 )
 
 
@@ -243,6 +247,60 @@ class RuntimeAdapterTestCase(unittest.TestCase):
         self.assertEqual(adapter.executable, "/usr/bin/docker")
         self.assertTrue(adapter.rootless)
         self.assertFalse(adapter.remote)
+
+    def test_the_rootful_service_set_up_for_this_account_is_selected_on_linux(self):
+        environment = {}
+        self.assertFalse(select_system_podman(environment, system="Linux", ready=lambda: False))
+        self.assertEqual(environment, {})
+        self.assertFalse(select_system_podman(environment, system="Darwin", ready=lambda: True))
+        self.assertEqual(environment, {})
+        self.assertTrue(select_system_podman(environment, system="Linux", ready=lambda: True))
+        self.assertEqual(environment, {"CONTAINER_HOST": SYSTEM_PODMAN_URL})
+        # Removed while the application was running: Podman is the operator's again.
+        self.assertFalse(select_system_podman(environment, system="Linux", ready=lambda: False))
+        self.assertEqual(environment, {})
+
+    def test_an_engine_the_operator_selected_is_never_replaced(self):
+        for name in ("CONTAINER_HOST", "DOCKER_HOST", "CONTAINER_CONNECTION"):
+            with self.subTest(name=name):
+                environment = {name: "unix:///run/user/1000/podman/podman.sock"}
+                chosen = dict(environment)
+                self.assertFalse(
+                    select_system_podman(environment, system="Linux", ready=lambda: True)
+                )
+                self.assertEqual(environment, chosen)
+
+    def test_the_rootful_socket_must_be_a_socket_this_account_can_open(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "podman.sock"
+            self.assertFalse(system_podman_ready(path))
+            path.write_text("", encoding="utf-8")
+            self.assertFalse(system_podman_ready(path))
+            path.unlink()
+            with socket.socket(socket.AF_UNIX) as listener:
+                listener.bind(str(path))
+                self.assertTrue(system_podman_ready(path))
+
+    def test_rootless_podman_can_be_switched_in_a_machine_or_on_a_linux_host(self):
+        def podman(**options):
+            return RuntimeAdapter("podman", "podman", "podman", **options)
+
+        self.assertEqual(rootful_switch(podman(rootless=True, remote=True), "Windows"), "machine")
+        self.assertEqual(rootful_switch(podman(rootless=True), "Linux"), "system")
+        self.assertIsNone(rootful_switch(podman(rootless=True), "Darwin"))
+        self.assertIsNone(rootful_switch(podman(), "Linux"))
+        self.assertIsNone(
+            rootful_switch(RuntimeAdapter("docker", "docker", "docker-engine"), "Linux")
+        )
+        with patch("tunnelboard.runtime.platform.system", return_value="Linux"):
+            availability, _runtime = inspect_runtime_availability(
+                "auto", lambda _preference: podman(rootless=True)
+            )
+        document = availability.to_dict()
+        self.assertEqual(
+            (document["rootless"], document["machine"], document["system_service"]),
+            (True, False, True),
+        )
 
     def _podman_without_compose(self, returncode, system):
         runner = FakeRunner(

@@ -221,14 +221,19 @@ func UninstallService(owner string) error {
 // UninstallPackage removes only an installation with a valid protected marker.
 // Package managers already run with machine-administrator authorization and may be
 // invoked by an administrator other than the user who originally installed it.
+//
+// The rootful Podman service goes with the package, with or without a routing
+// service: it can be set up on its own. Removing only the routing service keeps
+// it, because connections may be running there.
 func UninstallPackage() error {
+	podmanErr := RemoveRootfulPodman()
 	layout := DefaultLayout()
 	if _, err := os.Lstat(layout.Marker); errors.Is(err, os.ErrNotExist) {
-		return nil
+		return podmanErr
 	} else if err != nil {
-		return err
+		return errors.Join(err, podmanErr)
 	}
-	return uninstallService("", false)
+	return errors.Join(uninstallService("", false), podmanErr)
 }
 
 func uninstallService(owner string, enforceOwner bool) error {

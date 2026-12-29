@@ -25,6 +25,7 @@ from typing import Any, Callable, Iterator, Mapping, Protocol, Sequence
 from .app_paths import ApplicationPaths, DEFAULT_PATHS
 from .errors import ServiceSetupError, TunnelBoardError
 from .hashing import file_sha256
+from .localization import Message
 from .process import run
 
 
@@ -1208,6 +1209,65 @@ def install_routing_service(
     raise ServiceSetupError(
         "the routing service was installed but did not become available"
     )
+
+
+# pkexec exits with this when the operator dismisses its authentication dialog.
+PKEXEC_DISMISSED_EXIT_CODE = 126
+
+
+def enable_rootful_podman(
+    *,
+    paths: ApplicationPaths | None = None,
+    runner: Runner = run_service_command,
+    system: str | None = None,
+) -> None:
+    """Set up a rootful Podman service for this account, once an administrator approves.
+
+    Linux has no Podman machine whose mode could be changed. The elevated installer
+    creates a socket that root serves and only this account can open, and Podman is
+    pointed at it by `select_system_podman` from then on.
+    """
+    selected_paths = paths or DEFAULT_PATHS
+    selected_system = system or platform.system()
+    failed = Message("error.podman_rootful_failed", {})
+    if selected_system != "Linux":
+        raise TunnelBoardError(
+            "rootful Podman setup is available only on Linux", operator_message=failed
+        )
+    try:
+        verify_resources(selected_paths)
+        owner, _session = _owner_identity(selected_system)
+        with _install_sources(selected_paths, selected_system) as (
+            source_service,
+            _source_sing_box,
+            _source_catalogue,
+            _trusted,
+        ):
+            result = runner(
+                [
+                    "/usr/bin/pkexec",
+                    str(source_service),
+                    "enable-rootful-podman",
+                    "--owner",
+                    owner,
+                ]
+            )
+    except TunnelBoardError as error:
+        raise TunnelBoardError(
+            f"rootful Podman setup could not start: {error}", operator_message=failed
+        ) from error
+    if result.returncode != 0:
+        detail = (
+            result.stderr or result.stdout or f"exit code {result.returncode}"
+        ).strip()
+        raise TunnelBoardError(
+            f"rootful Podman setup failed: {detail}",
+            operator_message=(
+                Message("error.podman_rootful_declined", {})
+                if result.returncode == PKEXEC_DISMISSED_EXIT_CODE
+                else failed
+            ),
+        )
 
 
 def uninstall_routing_service(

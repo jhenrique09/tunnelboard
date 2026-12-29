@@ -149,6 +149,7 @@ class EnableRootfulTestCase(unittest.TestCase):
         self.addCleanup(self.executor.shutdown)
         self.events = []
         self.rootless = True
+        self.remote = True
         events = self.events
 
         class Containers:
@@ -168,7 +169,7 @@ class EnableRootfulTestCase(unittest.TestCase):
             config, operation_executor=self.executor, container_service=Containers()
         )
         self.application.runtime_resolver = lambda _preference: RuntimeAdapter(
-            "podman", "podman", "podman-remote", rootless=self.rootless, remote=True
+            "podman", "podman", "podman-remote", rootless=self.rootless, remote=self.remote
         )
         self.application._recreate_existing_connection = (
             lambda _settings, client, _update: events.append(("start", client.name))
@@ -184,6 +185,7 @@ class EnableRootfulTestCase(unittest.TestCase):
         self.application.podman_machine_factory = lambda _executable: SimpleNamespace(
             name=lambda: "default", enable_rootful=enable_rootful
         )
+        self.application.system_podman_enabler = lambda: enable_rootful("system")
         identifier = self.application.enable_rootful_podman()["operation"]["id"]
         deadline = time.monotonic() + 10
         while time.monotonic() < deadline:
@@ -209,6 +211,32 @@ class EnableRootfulTestCase(unittest.TestCase):
         self.assertEqual(operation.status, "failed")
         self.assertEqual(self.events[-1], ("start", "customer-a"))
         self.assertEqual(self.application._operation_claims, {})
+
+    def test_a_linux_host_gets_a_rootful_service_instead_of_a_machine_change(self):
+        self.remote = False
+        self.application.system = "Linux"
+        operation = self.switch()
+        self.assertEqual(operation.status, "succeeded")
+        self.assertEqual(
+            self.events,
+            [("stop", ["customer-a"]), ("stopped",), ("rootful", "system"), ("start", "customer-a")],
+        )
+        self.assertTrue(operation.result["changed"])
+
+    def test_a_refused_authorization_starts_the_connections_where_they_were(self):
+        self.remote = False
+        self.application.system = "Linux"
+        with patch("tunnelboard.operations.report_exception"):
+            operation = self.switch(failure=TunnelBoardError("dismissed"))
+        self.assertEqual(operation.status, "failed")
+        self.assertEqual(self.events[-1], ("start", "customer-a"))
+
+    def test_a_rootless_engine_that_cannot_be_switched_is_left_alone(self):
+        self.remote = False
+        self.application.system = "Darwin"
+        operation = self.switch()
+        self.assertFalse(operation.result["changed"])
+        self.assertEqual(self.events, [])
 
     def test_a_rootful_runtime_is_left_alone(self):
         self.rootless = False

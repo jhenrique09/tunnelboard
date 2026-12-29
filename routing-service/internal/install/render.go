@@ -25,6 +25,12 @@ const (
 	MacOSLabel     = "app.tunnelboard.routing-service"
 	LinuxUnit      = "tunnelboard-routing.service"
 	WindowsService = "TunnelBoardRoutingService"
+	// The rootful Podman API an operator may set up for their own account. It has
+	// its own directory because systemd removes the routing service's when that
+	// service stops.
+	LinuxPodmanSocket     = "tunnelboard-podman.socket"
+	LinuxPodmanService    = "tunnelboard-podman.service"
+	LinuxPodmanSocketPath = "/run/tunnelboard-podman/podman.sock"
 )
 
 func LaunchDaemon(executable, owner string) []byte {
@@ -93,6 +99,52 @@ MemoryDenyWriteExecute=yes
 [Install]
 WantedBy=multi-user.target
 `, executable, owner))
+}
+
+// PodmanSocketUnit is the socket only the owner can open. Whoever can open it
+// controls containers as root, so nobody else may: not a group, not other users.
+// The directory is traversable because the owner is not root.
+func PodmanSocketUnit(owner string) []byte {
+	return []byte(fmt.Sprintf(`[Unit]
+Description=TunnelBoard rootful Podman API socket
+
+[Socket]
+ListenStream=%s
+SocketUser=%s
+SocketMode=0600
+DirectoryMode=0711
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target
+`, LinuxPodmanSocketPath, owner))
+}
+
+// PodmanSocketOwner reads the owner back from a rendered socket unit.
+func PodmanSocketOwner(unit []byte) string {
+	for _, line := range strings.Split(string(unit), "\n") {
+		if owner, found := strings.CutPrefix(strings.TrimSpace(line), "SocketUser="); found {
+			return owner
+		}
+	}
+	return ""
+}
+
+// PodmanServiceUnit serves the API from the socket above. KillMode=process keeps
+// the containers running when the idle service exits, as Podman's own unit does.
+func PodmanServiceUnit(podman string) []byte {
+	return []byte(fmt.Sprintf(`[Unit]
+Description=TunnelBoard rootful Podman API service
+Requires=%s
+After=%s
+StartLimitIntervalSec=0
+
+[Service]
+Type=exec
+Delegate=true
+KillMode=process
+ExecStart=%s system service
+`, LinuxPodmanSocket, LinuxPodmanSocket, podman))
 }
 
 func WindowsRegistrationCommands(executable, owner string, installed bool) [][]string {

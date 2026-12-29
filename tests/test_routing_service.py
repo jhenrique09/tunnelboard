@@ -32,6 +32,7 @@ from tunnelboard.routing_service import (
     _stage_file,
     _windows_owner_identity,
     _windows_trusted_chain,
+    enable_rootful_podman,
     install_routing_service,
     installation_marker_path,
     service_endpoint,
@@ -906,6 +907,60 @@ class RoutingServiceClientTestCase(unittest.TestCase):
         # The work directory is removed on the refusal path too, not only on
         # the one where the installer gets to run.
         self.assertEqual(list(elevated.iterdir()), [])
+
+    def enable_rootful(self, returncode=0, system="Linux"):
+        calls = []
+
+        def runner(arguments):
+            calls.append(list(arguments))
+            return subprocess.CompletedProcess(arguments, returncode, "", "refused")
+
+        with (
+            patch("tunnelboard.routing_service.verify_resources"),
+            patch("tunnelboard.routing_service._trusted_origin", return_value=True),
+            patch(
+                "tunnelboard.routing_service._owner_identity",
+                return_value=("1000", 0),
+            ),
+        ):
+            try:
+                enable_rootful_podman(paths=self.paths, runner=runner, system=system)
+            except TunnelBoardError as error:
+                return calls, error.operator_message.code
+        return calls, None
+
+    def test_rootful_podman_is_set_up_by_the_elevated_service_for_this_account(self):
+        calls, failure = self.enable_rootful()
+        self.assertIsNone(failure)
+        self.assertEqual(
+            calls,
+            [
+                [
+                    "/usr/bin/pkexec",
+                    str(self.paths.routing_service),
+                    "enable-rootful-podman",
+                    "--owner",
+                    "1000",
+                ]
+            ],
+        )
+
+    def test_a_dismissed_authorization_is_told_apart_from_a_failed_setup(self):
+        self.assertEqual(self.enable_rootful(126)[1], "error.podman_rootful_declined")
+        self.assertEqual(self.enable_rootful(1)[1], "error.podman_rootful_failed")
+
+    def test_rootful_podman_is_set_up_only_on_linux(self):
+        calls, failure = self.enable_rootful(system="Darwin")
+        self.assertEqual((calls, failure), ([], "error.podman_rootful_failed"))
+
+    def test_missing_packaged_resources_stop_the_setup_before_any_prompt(self):
+        calls = []
+        with self.assertRaises(TunnelBoardError) as raised:
+            enable_rootful_podman(
+                paths=self.paths, runner=lambda arguments: calls.append(arguments), system="Linux"
+            )
+        self.assertEqual(raised.exception.operator_message.code, "error.podman_rootful_failed")
+        self.assertEqual(calls, [])
 
     def test_native_installer_failure_reports_its_exit_code(self):
         with (

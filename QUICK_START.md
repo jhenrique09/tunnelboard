@@ -23,7 +23,9 @@ All commands must be run from the repository root unless stated otherwise.
   with `systemctl --user enable --now podman.socket`. On Windows, Podman needs a
   Compose provider: `winget install -e --id Docker.DockerCompose`. Fortinet connections
   need a container engine that runs as root: on Windows and macOS, TunnelBoard offers
-  to switch the Podman machine to rootful mode, after you confirm it;
+  to switch the Podman machine to rootful mode, after you confirm it. On Linux, the
+  packaged application offers to set up a rootful Podman service for your account,
+  after you confirm it and an administrator authorizes it;
 - Linux container support with `NET_ADMIN` and `/dev/net/tun` for real VPN use;
 - a few GiB of free disk space if you intend to build driver images locally, which
   is the checkout workflow; packaged desktop releases carry one verified multi-image

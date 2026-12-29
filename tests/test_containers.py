@@ -206,15 +206,17 @@ class ContainerServiceTestCase(unittest.TestCase):
                 config=None,
                 driver_options={"gateway": "vpn.example.com"},
             )
-            for remote, code in (
-                (True, "error.runtime_rootless_machine"),
-                (False, "error.runtime_rootless"),
+            for remote, system, code in (
+                (True, "Windows", "error.runtime_rootless_machine"),
+                (False, "Linux", "error.runtime_rootless_system"),
+                (False, "Darwin", "error.runtime_rootless"),
             ):
                 runtime = RuntimeAdapter(
                     "podman", "podman", "podman", rootless=True, remote=remote
                 )
                 runner = RecordingRunner()
                 service = ContainerService(runner, lambda _preference: runtime)
+                service.system = system
                 for action in (service.start, service.restart):
                     with self.assertRaises(TunnelBoardError) as raised:
                         action(settings, gateway)

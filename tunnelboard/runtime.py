@@ -12,7 +12,7 @@ import shutil
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Literal, Sequence
+from typing import Callable, Literal, MutableMapping, Sequence
 
 from .errors import TunnelBoardError
 from .process import TIMEOUT_EXIT_CODE, run
@@ -28,6 +28,10 @@ DIAGNOSTIC_LABEL = "app.tunnelboard.diagnostics"
 # Every diagnostics container is named this, then its client, then a random suffix.
 # Cleanup requires the label and this prefix, so it never removes anything else.
 DIAGNOSTIC_NAME_PREFIX = "tunnelboard-diag-"
+# The rootful Podman service an operator set up for their own account on Linux. Only
+# that account can open the socket, so being able to open it is the whole selection.
+SYSTEM_PODMAN_SOCKET = Path("/run/tunnelboard-podman/podman.sock")
+SYSTEM_PODMAN_URL = f"unix://{SYSTEM_PODMAN_SOCKET}"
 
 
 def runtime_executable(
@@ -92,6 +96,7 @@ class RuntimeAvailability:
     # Why a driver that needs device rules cannot start, and whether it can be changed.
     rootless: bool = False
     machine: bool = False
+    system_service: bool = False
 
     @property
     def ready(self) -> bool:
@@ -112,6 +117,7 @@ class RuntimeAvailability:
             "ready": self.ready,
             "rootless": self.rootless,
             "machine": self.machine,
+            "system_service": self.system_service,
         }
 
 
@@ -654,8 +660,58 @@ def _provider_hint(kind: str, message: str, executable: str = "") -> str:
     return kind
 
 
+def system_podman_ready(path: Path = SYSTEM_PODMAN_SOCKET) -> bool:
+    """Whether this account can open the rootful Podman socket set up for it."""
+    try:
+        return path.is_socket() and os.access(path, os.R_OK | os.W_OK)
+    except OSError:
+        return False
+
+
+def select_system_podman(
+    environment: MutableMapping[str, str] = os.environ,
+    *,
+    system: str | None = None,
+    ready: Callable[[], bool] = system_podman_ready,
+) -> bool:
+    """Point Podman at the operator's rootful service on Linux, when there is one.
+
+    Every Podman command this process starts follows `CONTAINER_HOST`, Compose
+    included, so the choice is made once here rather than in each command. An
+    engine the operator selected themselves is never replaced.
+    """
+    if (system or platform.system()) != "Linux":
+        return False
+    current = environment.get("CONTAINER_HOST")
+    chosen_elsewhere = (current and current != SYSTEM_PODMAN_URL) or any(
+        environment.get(name) for name in ("DOCKER_HOST", "CONTAINER_CONNECTION")
+    )
+    if not chosen_elsewhere and ready():
+        environment["CONTAINER_HOST"] = SYSTEM_PODMAN_URL
+        return True
+    if current == SYSTEM_PODMAN_URL:
+        # The service was removed while this process was running.
+        del environment["CONTAINER_HOST"]
+    return False
+
+
+def rootful_switch(runtime: RuntimeAdapter, system: str | None = None) -> str | None:
+    """How TunnelBoard can move a rootless Podman to rootful mode, if it can.
+
+    "machine" when Podman runs in a machine whose mode is a setting, "system" when
+    it runs on this Linux host, where an administrator can authorise a rootful
+    service for the operator's account.
+    """
+    if runtime.kind != "podman" or not runtime.rootless:
+        return None
+    if runtime.remote:
+        return "machine"
+    return "system" if (system or platform.system()) == "Linux" else None
+
+
 def resolve_runtime(preference: str = "auto", runner: Runner = default_runner) -> RuntimeAdapter:
     """Resolve a healthy Docker-compatible or Podman runtime."""
+    select_system_podman()
     if preference not in SUPPORTED_RUNTIMES:
         raise TunnelBoardError(
             f"container_runtime must be one of: {', '.join(sorted(SUPPORTED_RUNTIMES))}"
@@ -798,7 +854,8 @@ def inspect_runtime_availability(
             f"{runtime.provider} is ready through {runtime.kind}.",
             None,
             rootless=runtime.rootless,
-            machine=runtime.rootless and runtime.remote,
+            machine=rootful_switch(runtime) == "machine",
+            system_service=rootful_switch(runtime) == "system",
         ),
         runtime,
     )

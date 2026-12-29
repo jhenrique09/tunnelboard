@@ -50,6 +50,8 @@ func run(arguments []string) error {
 			return errors.New("invalid uninstall-package arguments")
 		}
 		return platform.UninstallPackage()
+	case "enable-rootful-podman":
+		return enableRootfulPodmanMode(arguments[1:])
 	case "service":
 		return serviceMode(arguments[1:])
 	default:
@@ -109,6 +111,16 @@ func uninstallMode(arguments []string) error {
 		return errors.New("invalid uninstall arguments")
 	}
 	return platform.UninstallService(*owner)
+}
+
+func enableRootfulPodmanMode(arguments []string) error {
+	flags := flag.NewFlagSet("enable-rootful-podman", flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	owner := flags.String("owner", "", "desktop user UID the Podman socket belongs to")
+	if err := flags.Parse(arguments); err != nil || flags.NArg() != 0 || *owner == "" {
+		return errors.New("invalid enable-rootful-podman arguments")
+	}
+	return platform.EnableRootfulPodman(*owner)
 }
 
 func serviceMode(arguments []string) error {

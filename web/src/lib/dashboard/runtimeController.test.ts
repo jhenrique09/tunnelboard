@@ -33,6 +33,16 @@ describe('enabling rootful mode', () => {
     expect(dashboard.notice).not.toBe('');
   });
 
+  it('says what changes on a Linux host before asking', () => {
+    const machine = setup(async () => null);
+    machine.controller.enableRootful();
+    const host = setup(async () => null);
+    host.dashboard.containerRuntime = { system_service: true } as DashboardState['containerRuntime'];
+    host.controller.enableRootful();
+    expect(host.dialogs.confirmation?.message).toBeTruthy();
+    expect(host.dialogs.confirmation?.message).not.toBe(machine.dialogs.confirmation?.message);
+  });
+
   it('keeps the reason of a failed switch for the wizard', async () => {
     const { controller, dashboard, dialogs } = setup(async (_operation, _title, onfailure) => {
       await onfailure?.('refused');
