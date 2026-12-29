@@ -187,9 +187,11 @@ machine, so the packaged routing-service executable, run once through `pkexec` a
 the operator confirms, writes two systemd units of its own: a socket at
 `/run/tunnelboard-podman/podman.sock` that only that operator's account can open, and
 the `podman system service` that answers on it as root. The application then points
-Podman at that socket through `CONTAINER_HOST`, unless the operator already selected
-an engine with `CONTAINER_HOST`, `DOCKER_HOST`, or `CONTAINER_CONNECTION`. Access to
-the socket is equivalent to administrator access, which the confirmation states. The
+Podman and Compose at that socket through `CONTAINER_HOST` and `DOCKER_HOST`, unless
+the operator already selected another engine with one of those or with
+`CONTAINER_CONNECTION`; the switch is not offered then. A `DOCKER_HOST` naming the
+account's own rootless socket, which `podman-docker` exports at every login, is not
+such a selection. Access to the socket is equivalent to administrator access, which the confirmation states. The
 system's own `podman.socket` and the operator's rootless containers are not changed,
 and package removal deletes both units.
 

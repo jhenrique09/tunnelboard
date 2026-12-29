@@ -255,15 +255,34 @@ class RuntimeAdapterTestCase(unittest.TestCase):
         self.assertFalse(select_system_podman(environment, system="Darwin", ready=lambda: True))
         self.assertEqual(environment, {})
         self.assertTrue(select_system_podman(environment, system="Linux", ready=lambda: True))
-        self.assertEqual(environment, {"CONTAINER_HOST": SYSTEM_PODMAN_URL})
+        self.assertEqual(
+            environment,
+            {"CONTAINER_HOST": SYSTEM_PODMAN_URL, "DOCKER_HOST": SYSTEM_PODMAN_URL},
+        )
+        # Choosing it again keeps it.
+        self.assertTrue(select_system_podman(environment, system="Linux", ready=lambda: True))
         # Removed while the application was running: Podman is the operator's again.
         self.assertFalse(select_system_podman(environment, system="Linux", ready=lambda: False))
         self.assertEqual(environment, {})
 
+    def test_the_socket_podman_docker_exports_at_login_is_not_an_operator_choice(self):
+        environment = {
+            "XDG_RUNTIME_DIR": "/run/user/1234",
+            "DOCKER_HOST": "unix:///run/user/1234/podman/podman.sock",
+        }
+        rootless = RuntimeAdapter("podman", "podman", "podman", rootless=True)
+        self.assertEqual(rootful_switch(rootless, "Linux", environment), "system")
+        self.assertTrue(select_system_podman(environment, system="Linux", ready=lambda: True))
+        # Compose follows DOCKER_HOST even when CONTAINER_HOST names another socket.
+        self.assertEqual(environment["CONTAINER_HOST"], SYSTEM_PODMAN_URL)
+        self.assertEqual(environment["DOCKER_HOST"], SYSTEM_PODMAN_URL)
+
     def test_an_engine_the_operator_selected_is_never_replaced(self):
+        rootless = RuntimeAdapter("podman", "podman", "podman", rootless=True)
         for name in ("CONTAINER_HOST", "DOCKER_HOST", "CONTAINER_CONNECTION"):
             with self.subTest(name=name):
-                environment = {name: "unix:///run/user/1000/podman/podman.sock"}
+                environment = {name: "unix:///srv/engine/podman.sock"}
+                self.assertIsNone(rootful_switch(rootless, "Linux", environment))
                 chosen = dict(environment)
                 self.assertFalse(
                     select_system_podman(environment, system="Linux", ready=lambda: True)
@@ -286,7 +305,7 @@ class RuntimeAdapterTestCase(unittest.TestCase):
             return RuntimeAdapter("podman", "podman", "podman", **options)
 
         self.assertEqual(rootful_switch(podman(rootless=True, remote=True), "Windows"), "machine")
-        self.assertEqual(rootful_switch(podman(rootless=True), "Linux"), "system")
+        self.assertEqual(rootful_switch(podman(rootless=True), "Linux", {}), "system")
         self.assertIsNone(rootful_switch(podman(rootless=True), "Darwin"))
         self.assertIsNone(rootful_switch(podman(), "Linux"))
         self.assertIsNone(

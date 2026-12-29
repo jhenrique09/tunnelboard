@@ -12,7 +12,7 @@ import shutil
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Literal, MutableMapping, Sequence
+from typing import Callable, Literal, Mapping, MutableMapping, Sequence
 
 from .errors import TunnelBoardError
 from .process import TIMEOUT_EXIT_CODE, run
@@ -668,6 +668,33 @@ def system_podman_ready(path: Path = SYSTEM_PODMAN_SOCKET) -> bool:
         return False
 
 
+def _is_user_podman_socket(url: str, environment: Mapping[str, str]) -> bool:
+    """Whether a `DOCKER_HOST` is this account's own rootless Podman socket."""
+    directories = {f"/run/user/{os.getuid()}"} if hasattr(os, "getuid") else set()
+    if environment.get("XDG_RUNTIME_DIR"):
+        directories.add(environment["XDG_RUNTIME_DIR"].rstrip("/"))
+    return url in {f"unix://{directory}/podman/podman.sock" for directory in directories}
+
+
+def engine_chosen_by_operator(environment: Mapping[str, str] = os.environ) -> bool:
+    """Whether the environment names an engine the operator picked themselves.
+
+    `podman-docker` sets `DOCKER_HOST` to the account's own Podman socket at every
+    login. That is the default engine spelled out, not a choice of another one.
+    """
+    container_host = environment.get("CONTAINER_HOST")
+    docker_host = environment.get("DOCKER_HOST")
+    return bool(
+        environment.get("CONTAINER_CONNECTION")
+        or (container_host and container_host != SYSTEM_PODMAN_URL)
+        or (
+            docker_host
+            and docker_host != SYSTEM_PODMAN_URL
+            and not _is_user_podman_socket(docker_host, environment)
+        )
+    )
+
+
 def select_system_podman(
     environment: MutableMapping[str, str] = os.environ,
     *,
@@ -676,37 +703,44 @@ def select_system_podman(
 ) -> bool:
     """Point Podman at the operator's rootful service on Linux, when there is one.
 
-    Every Podman command this process starts follows `CONTAINER_HOST`, Compose
-    included, so the choice is made once here rather than in each command. An
-    engine the operator selected themselves is never replaced.
+    Podman follows `CONTAINER_HOST`, but the Compose provider it starts follows an
+    inherited `DOCKER_HOST` first, so both name the service. Every command this
+    process starts inherits them. An engine the operator selected themselves is
+    never replaced.
     """
     if (system or platform.system()) != "Linux":
         return False
-    current = environment.get("CONTAINER_HOST")
-    chosen_elsewhere = (current and current != SYSTEM_PODMAN_URL) or any(
-        environment.get(name) for name in ("DOCKER_HOST", "CONTAINER_CONNECTION")
-    )
-    if not chosen_elsewhere and ready():
+    if not engine_chosen_by_operator(environment) and ready():
         environment["CONTAINER_HOST"] = SYSTEM_PODMAN_URL
+        environment["DOCKER_HOST"] = SYSTEM_PODMAN_URL
         return True
-    if current == SYSTEM_PODMAN_URL:
-        # The service was removed while this process was running.
-        del environment["CONTAINER_HOST"]
+    # The service was removed while this process was running. Without either
+    # variable Podman and Compose use the account's own Podman again.
+    for name in ("CONTAINER_HOST", "DOCKER_HOST"):
+        if environment.get(name) == SYSTEM_PODMAN_URL:
+            del environment[name]
     return False
 
 
-def rootful_switch(runtime: RuntimeAdapter, system: str | None = None) -> str | None:
+def rootful_switch(
+    runtime: RuntimeAdapter,
+    system: str | None = None,
+    environment: Mapping[str, str] = os.environ,
+) -> str | None:
     """How TunnelBoard can move a rootless Podman to rootful mode, if it can.
 
     "machine" when Podman runs in a machine whose mode is a setting, "system" when
     it runs on this Linux host, where an administrator can authorise a rootful
-    service for the operator's account.
+    service for the operator's account. That service would not be used while the
+    environment names another engine, so it is not offered then.
     """
     if runtime.kind != "podman" or not runtime.rootless:
         return None
     if runtime.remote:
         return "machine"
-    return "system" if (system or platform.system()) == "Linux" else None
+    if (system or platform.system()) != "Linux" or engine_chosen_by_operator(environment):
+        return None
+    return "system"
 
 
 def resolve_runtime(preference: str = "auto", runner: Runner = default_runner) -> RuntimeAdapter:
