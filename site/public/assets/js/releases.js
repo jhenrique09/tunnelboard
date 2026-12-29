@@ -13,14 +13,13 @@ const DOWNLOAD_PREFIX = `${REPOSITORY_URL}/releases/download/`;
 // Ordered: the first matching format of a platform is the one to recommend.
 // Patterns follow the names produced by tunnelboard/desktop_packaging.py and
 // tunnelboard/native_packages.py; they match on suffix so a version change
-// never needs an edit here.
+// never needs an edit here. The Windows MSI of version 1.0.0 is left out on
+// purpose: Setup installs the same package.
 const ASSET_RULES = [
   { platform: 'macos', format: 'dmg', arch: 'arm64', pattern: /-macos-arm64\.dmg$/ },
   { platform: 'macos', format: 'dmg', arch: 'x86_64', pattern: /-macos-x86_64\.dmg$/ },
   { platform: 'windows', format: 'setup', arch: 'x86_64', pattern: /-windows-x86_64-setup\.exe$/ },
   { platform: 'windows', format: 'setup', arch: 'arm64', pattern: /-windows-arm64-setup\.exe$/ },
-  { platform: 'windows', format: 'msi', arch: 'x86_64', pattern: /-windows-x86_64\.msi$/ },
-  { platform: 'windows', format: 'msi', arch: 'arm64', pattern: /-windows-arm64\.msi$/ },
   { platform: 'windows', format: 'zip', arch: 'x86_64', pattern: /-windows-x86_64\.zip$/ },
   { platform: 'windows', format: 'zip', arch: 'arm64', pattern: /-windows-arm64\.zip$/ },
   { platform: 'linux', format: 'deb', arch: 'x86_64', pattern: /_amd64\.deb$/ },

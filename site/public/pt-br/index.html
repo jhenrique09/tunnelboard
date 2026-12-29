@@ -6,8 +6,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src https://api.github.com; base-uri 'none'; form-action 'none'">
     <meta name="referrer" content="strict-origin-when-cross-origin">
-    <title>TunnelBoard — Seu hub multi-VPN</title>
-    <meta name="description" content="O TunnelBoard é um aplicativo de desktop de código aberto que mantém várias VPNs corporativas conectadas ao mesmo tempo. Cada túnel roda em seu próprio contêiner, e só os domínios, IPs e redes que você escolher passam por ele.">
+    <title>TunnelBoard: várias VPNs corporativas ao mesmo tempo</title>
+    <meta name="description" content="O TunnelBoard é um aplicativo de desktop de código aberto para usar várias VPNs corporativas ao mesmo tempo. Cada VPN roda em um contêiner separado e só recebe o tráfego dos domínios, IPs e redes que você indicar.">
     <meta name="color-scheme" content="light dark">
     <meta name="theme-color" content="#fcfcfa" media="(prefers-color-scheme: light)">
     <meta name="theme-color" content="#0f1114" media="(prefers-color-scheme: dark)">
@@ -23,21 +23,21 @@
     <link rel="stylesheet" href="../assets/css/site.css">
     <meta property="og:type" content="website">
     <meta property="og:site_name" content="TunnelBoard">
-    <meta property="og:title" content="TunnelBoard — Seu hub multi-VPN">
-    <meta property="og:description" content="Mantenha várias VPNs corporativas conectadas ao mesmo tempo. Cada túnel roda em seu próprio contêiner, e só os destinos que você escolher passam por ele.">
+    <meta property="og:title" content="TunnelBoard: várias VPNs corporativas ao mesmo tempo">
+    <meta property="og:description" content="Use várias VPNs corporativas ao mesmo tempo. Cada uma roda em um contêiner separado e só recebe o tráfego dos destinos que você indicar.">
     <meta property="og:url" content="https://tunnelboard.app/pt-br/">
     <meta property="og:locale" content="pt_BR">
     <meta property="og:image" content="https://tunnelboard.app/assets/img/og-pt-BR.png">
     <meta property="og:image:width" content="1200">
     <meta property="og:image:height" content="630">
-    <meta property="og:image:alt" content="A área de conexões do TunnelBoard com várias conexões VPN.">
+    <meta property="og:image:alt" content="A tela de conexões do TunnelBoard com várias conexões VPN.">
     <meta name="twitter:card" content="summary_large_image">
     <script type="application/ld+json">
       {
         "@context": "https://schema.org",
         "@type": "SoftwareApplication",
         "name": "TunnelBoard",
-        "description": "Uma central de controle multiplataforma para desktop que gerencia vários túneis VPN isolados e o roteamento seletivo por domínio, IP e CIDR.",
+        "description": "Aplicativo de desktop para macOS, Windows e Linux que mantém várias VPNs corporativas conectadas ao mesmo tempo, cada uma em um contêiner isolado, com roteamento por domínio, IP e rede.",
         "url": "https://tunnelboard.app/pt-br/",
         "inLanguage": "pt-BR",
         "applicationCategory": "UtilitiesApplication",
@@ -60,7 +60,7 @@
         </a>
         <nav class="site-nav" aria-label="Seções">
           <a href="#how">Como funciona</a>
-          <a href="#drivers">Drivers</a>
+          <a href="#providers">Provedores</a>
           <a href="#security">Segurança</a>
           <a href="#download">Download</a>
         </nav>
@@ -84,23 +84,23 @@
     <main id="main">
       <section class="hero" id="top">
         <div class="wrap">
-          <p class="eyebrow">Aplicativo de desktop de código aberto para macOS, Windows e Linux</p>
+          <p class="eyebrow">Aplicativo de código aberto para macOS, Windows e Linux</p>
           <h1>Mantenha todas as VPNs corporativas conectadas ao mesmo tempo.</h1>
           <p class="lead">
-            O TunnelBoard roda cada VPN em seu próprio contêiner isolado e envia por ela apenas os domínios, endereços IP e redes que você escolher. Nenhum cliente de fabricante na sua máquina, e nenhum túnel sobrescrevendo as rotas ou o DNS de outro.
+            Cada VPN roda em um contêiner separado, e só os domínios, endereços IP e redes que você indicar passam por ela. Você não instala o cliente de cada fabricante, e uma VPN não altera as rotas nem o DNS da outra.
           </p>
           <div class="actions">
             <a class="button" href="#download">Baixar</a>
             <a class="button button--quiet" href="https://github.com/jhenrique09/tunnelboard">Código no GitHub</a>
           </div>
-          <p class="hero__note" data-release-line>Software livre sob a GPL-3.0-or-later.</p>
+          <p class="hero__note" data-release-line>Software livre, sob a licença GPL-3.0-or-later.</p>
 
           <figure class="shot shot--hero">
             <picture>
               <source media="(prefers-color-scheme: dark)" srcset="../assets/screenshots/pt-BR/workspace-dark.webp" type="image/webp">
               <source media="(prefers-color-scheme: dark)" srcset="../assets/screenshots/pt-BR/workspace-dark.png">
               <source srcset="../assets/screenshots/pt-BR/workspace-light.webp" type="image/webp">
-              <img src="../assets/screenshots/pt-BR/workspace-light.png" width="2560" height="1400" alt="A área de conexões do TunnelBoard: cinco conexões de quatro drivers, agrupadas em Homologação e Produção. Três estão conectadas, uma aguarda o acesso pelo navegador e uma está parada." fetchpriority="high">
+              <img src="../assets/screenshots/pt-BR/workspace-light.png" width="2560" height="1400" alt="A tela de conexões do TunnelBoard: cinco conexões de quatro provedores, nos grupos Homologação e Produção. Três estão conectadas, uma aguarda o login pelo navegador e uma está parada." fetchpriority="high">
             </picture>
           </figure>
         </div>
@@ -109,14 +109,14 @@
       <section class="section" id="why">
         <div class="wrap split">
           <div class="split__head">
-            <h2>Todo cliente de VPN acha que é o único.</h2>
+            <h2>Clientes de VPN não funcionam bem juntos</h2>
           </div>
           <div class="split__body prose">
             <p>
-              Cada cliente de VPN assume a rota padrão, reescreve o resolvedor de DNS e instala os próprios serviços. Conecte-se à VPN de uma segunda empresa e a primeira para de resolver nomes. Desconecte para alternar, e todas as sessões abertas caem junto.
+              Cada cliente de VPN troca a rota padrão, altera o DNS e instala os próprios serviços. Quando você conecta a VPN de uma segunda empresa, os nomes da primeira param de resolver. Para alternar é preciso desconectar, e as sessões abertas caem.
             </p>
             <p>
-              O TunnelBoard tira os clientes de VPN do host. Cada conexão vive em seu próprio contêiner, com sua própria rede, e a sua máquina só decide quais destinos pertencem a qual conexão.
+              Com o TunnelBoard, os clientes de VPN não rodam no seu sistema. Cada conexão fica em um contêiner com rede própria, e o seu computador só define qual destino vai por qual conexão.
             </p>
           </div>
         </div>
@@ -124,15 +124,15 @@
           <ul class="facts">
             <li>
               <h3>Um contêiner por conexão</h3>
-              <p>O cliente de VPN, seu kill switch e um endpoint SOCKS5 rodam juntos em um projeto Compose isolado. Nada é compartilhado entre empresas.</p>
+              <p>O cliente de VPN, o kill switch e um endpoint SOCKS5 rodam juntos em um contêiner isolado. Conexões de empresas diferentes não compartilham nada.</p>
             </li>
             <li>
-              <h3>Só as rotas que você escolher</h3>
-              <p>Envie um domínio, um endereço IP ou uma rede inteira por uma conexão. Todo o resto sai da sua máquina diretamente, como antes.</p>
+              <h3>Só o tráfego que você indicar</h3>
+              <p>Você escolhe os domínios, endereços IP e redes de cada conexão. O resto do tráfego usa a sua conexão normal com a internet.</p>
             </li>
             <li>
-              <h3>Nada específico de fabricante no host</h3>
-              <p>Nenhum cliente de fabricante, extensão de sistema ou perfil de VPN é instalado no seu sistema. O host executa um único processo do sing-box, em versão fixada.</p>
+              <h3>Sem cliente de fabricante no sistema</h3>
+              <p>Nenhum cliente de VPN, extensão de sistema ou perfil de VPN é instalado no seu computador. Nele roda apenas o sing-box, em uma versão fixa.</p>
             </li>
           </ul>
         </div>
@@ -141,9 +141,9 @@
       <section class="section section--band" id="how">
         <div class="wrap split">
           <div class="split__head">
-            <h2>Como o tráfego encontra o túnel certo</h2>
+            <h2>Como o roteamento funciona</h2>
             <p>
-              O host toma uma decisão por destino: qual conexão é a dona dele. Os túneis em si nunca tocam na sua tabela de rotas.
+              Para cada destino, o seu computador verifica a qual conexão ele pertence. As VPNs não alteram a sua tabela de rotas.
             </p>
           </div>
           <div class="split__body">
@@ -151,12 +151,12 @@
               <div class="routing__source">
                 <span class="routing__node">Seus aplicativos</span>
                 <span class="routing__arrow" aria-hidden="true"></span>
-                <span class="routing__node routing__node--router">sing-box <small>TUN nativo no host</small></span>
+                <span class="routing__node routing__node--router">sing-box <small>TUN nativo no seu computador</small></span>
               </div>
               <div class="routing__table" role="table" aria-label="Exemplo de roteamento com duas conexões">
                 <div class="routing__head" role="row">
                   <span role="columnheader">Destino</span>
-                  <span role="columnheader">Endpoint de loopback</span>
+                  <span role="columnheader">Endereço local</span>
                   <span role="columnheader">Conexão</span>
                 </div>
                 <div class="routing__row routing__row--a" role="row">
@@ -167,7 +167,7 @@
                   <span class="routing__via" role="cell"><code>127.0.0.1:1081</code></span>
                   <span class="routing__target" role="cell">
                     <strong>customer-a</strong>
-                    <span>OpenVPN em seu próprio contêiner, kill switch ativo</span>
+                    <span>OpenVPN em contêiner próprio, kill switch ativo</span>
                   </span>
                 </div>
                 <div class="routing__row routing__row--b" role="row">
@@ -178,7 +178,7 @@
                   <span class="routing__via" role="cell"><code>127.0.0.1:1082</code></span>
                   <span class="routing__target" role="cell">
                     <strong>customer-b</strong>
-                    <span>Fortinet em seu próprio contêiner, kill switch ativo</span>
+                    <span>Fortinet em contêiner próprio, kill switch ativo</span>
                   </span>
                 </div>
                 <div class="routing__row routing__row--direct" role="row">
@@ -190,21 +190,21 @@
                   </span>
                 </div>
               </div>
-              <figcaption>Um exemplo com duas conexões. Nomes, domínios e endereços são fictícios.</figcaption>
+              <figcaption>Exemplo com duas conexões. Nomes, domínios e endereços são fictícios.</figcaption>
             </figure>
 
             <ol class="steps">
               <li>
-                <h3>Cada conexão ganha um contêiner</h3>
-                <p>Um agente do driver, dentro do contêiner, inicia o cliente de VPN, ativa um kill switch e abre um endpoint SOCKS5. Só esse endpoint é publicado, e apenas em <code>127.0.0.1</code>.</p>
+                <h3>Cada conexão roda em um contêiner</h3>
+                <p>Dentro do contêiner, um agente inicia o cliente de VPN, ativa o kill switch e abre um endpoint SOCKS5. Só esse endpoint fica acessível, e apenas em <code>127.0.0.1</code>.</p>
               </li>
               <li>
-                <h3>Você atribui os destinos</h3>
-                <p>Adicione domínios, domínios curinga, endereços IP ou redes CIDR a uma conexão. Regras de domínio são avaliadas antes das redes, e sobreposições ambíguas entre conexões são rejeitadas, não resolvidas por palpite.</p>
+                <h3>Você define os destinos</h3>
+                <p>Adicione domínios, domínios curinga, endereços IP ou redes CIDR a uma conexão. Os domínios são avaliados antes das redes. Se duas conexões disputam o mesmo destino, o TunnelBoard recusa a configuração.</p>
               </li>
               <li>
-                <h3>Um único roteador decide no host</h3>
-                <p>Uma versão fixada do sing-box roda nativamente em modo TUN e encaminha cada destino selecionado para a conexão dele. O DNS interno trafega por TCP dentro do mesmo túnel.</p>
+                <h3>O sing-box encaminha o tráfego</h3>
+                <p>O sing-box roda no seu computador em modo TUN e envia cada destino para a conexão correspondente. O DNS interno vai por TCP dentro da mesma VPN.</p>
               </li>
             </ol>
           </div>
@@ -214,8 +214,8 @@
       <section class="section" id="app">
         <div class="wrap">
           <div class="section__head">
-            <h2>Um painel de controle, não um botão de conectar</h2>
-            <p>Feito para quem trabalha dentro das redes de várias empresas na mesma tarde.</p>
+            <h2>O que o aplicativo faz</h2>
+            <p>Para quem acessa as redes de várias empresas no mesmo dia.</p>
           </div>
 
           <div class="feature feature--routes">
@@ -228,34 +228,34 @@
               </picture>
             </figure>
             <div class="feature__text">
-              <h3>Veja qual conexão é dona de cada rota</h3>
+              <h3>Rotas por conexão</h3>
               <p>
-                Cada conexão lista seus domínios, endereços e redes. Antes de aplicar uma mudança, você revisa exatamente quais rotas mudam de dono e quais conexões ativas serão reiniciadas. Revisões anteriores do roteamento continuam disponíveis para restaurar.
+                Cada conexão mostra seus domínios, endereços e redes. Antes de aplicar uma alteração, você vê quais rotas mudam e quais conexões ativas serão reiniciadas. As revisões anteriores ficam salvas e podem ser restauradas.
               </p>
               <dl class="details-grid">
                 <div>
-                  <dt>Autenticação dentro do aplicativo</dt>
-                  <dd>Senhas, certificados, códigos de uso único, SAML, Microsoft Entra ID e autorização de dispositivo, conforme o driver.</dd>
+                  <dt>Login dentro do aplicativo</dt>
+                  <dd>Senha, certificado, código de uso único, SAML, Microsoft Entra ID ou autorização de dispositivo, conforme o provedor.</dd>
                 </div>
                 <div>
-                  <dt>Reconecta sozinho</dt>
-                  <dd>Um túnel que cai tenta de novo com intervalos de 5 a 60 segundos. O endpoint permanece fechado e o kill switch permanece ativo até o túnel voltar.</dd>
+                  <dt>Reconexão automática</dt>
+                  <dd>Se a VPN cai, o TunnelBoard tenta de novo em intervalos de 5 a 60 segundos. Até ela voltar, o endpoint fica fechado e o kill switch continua ativo.</dd>
                 </div>
                 <div>
                   <dt>Senhas no cofre do sistema</dt>
-                  <dd>Chaves (Keychain) no macOS, Gerenciador de Credenciais no Windows, Secret Service no Linux. Não existe alternativa em texto puro.</dd>
+                  <dd>Chaves (Keychain) no macOS, Gerenciador de Credenciais no Windows e Secret Service no Linux. As senhas nunca ficam em arquivo de texto.</dd>
                 </div>
                 <div>
                   <dt>Grupos, favoritos e busca</dt>
-                  <dd>Organize as conexões por empresa ou ambiente e alcance qualquer ação pela paleta de comandos.</dd>
+                  <dd>Organize as conexões por empresa ou ambiente. A paleta de comandos dá acesso a todas as ações.</dd>
                 </div>
                 <div>
-                  <dt>Arquivo portátil</dt>
-                  <dd>Exporte as conexões selecionadas com suas rotas e perfis. As senhas são opcionais e criptografadas com AES-256-GCM sob uma chave exibida uma única vez.</dd>
+                  <dt>Exportar e importar</dt>
+                  <dd>Exporte conexões com suas rotas e perfis para usar em outro computador. Incluir as senhas é opcional; elas são criptografadas com AES-256-GCM, e a chave aparece uma única vez.</dd>
                 </div>
                 <div>
-                  <dt>Claro, escuro e dois idiomas</dt>
-                  <dd>A interface acompanha a aparência do sistema e está disponível em inglês e em português do Brasil.</dd>
+                  <dt>Tema claro e escuro, dois idiomas</dt>
+                  <dd>A interface segue o tema do sistema e está disponível em português do Brasil e em inglês.</dd>
                 </div>
               </dl>
             </div>
@@ -263,9 +263,9 @@
 
           <div class="feature feature--wide">
             <div class="feature__text">
-              <h3>Descubra em que ponto a conexão falha</h3>
+              <h3>Diagnóstico de conexão</h3>
               <p>
-                A verificação guiada recebe um destino e uma porta TCP e percorre o caminho inteiro: a rota salva, a rota instalada, o TUN do host e o acesso pela VPN e a partir do seu computador. Cada etapa guarda sua evidência. Ping, traceroute e logs rodam dentro do contêiner da própria conexão.
+                Informe um destino e uma porta TCP. A verificação guiada confere a rota salva, a rota instalada, o TUN do seu computador e o acesso pela VPN e pelo seu computador, e mostra a evidência de cada etapa. Ping, traceroute e curl rodam na mesma rede da VPN.
               </p>
             </div>
             <figure class="shot">
@@ -280,12 +280,12 @@
         </div>
       </section>
 
-      <section class="section section--band" id="drivers">
+      <section class="section section--band" id="providers">
         <div class="wrap split">
           <div class="split__head">
-            <h2>Quatro drivers, um contrato</h2>
+            <h2>Provedores suportados</h2>
             <p>
-              Todo driver roda atrás do mesmo contrato versionado: o mesmo isolamento, o mesmo kill switch, o mesmo endpoint restrito ao loopback. Um driver não pode abrir mão de nenhum deles.
+              Todos funcionam do mesmo jeito: contêiner isolado, kill switch obrigatório e endpoint acessível só em 127.0.0.1.
             </p>
           </div>
           <div class="split__body">
@@ -293,42 +293,42 @@
               <table class="table">
                 <thead>
                   <tr>
-                    <th scope="col">Driver</th>
-                    <th scope="col">Baseado em</th>
+                    <th scope="col">Provedor</th>
+                    <th scope="col">Cliente</th>
                     <th scope="col">Autenticação</th>
-                    <th scope="col">Você fornece</th>
+                    <th scope="col">Você informa</th>
                   </tr>
                 </thead>
                 <tbody>
                   <tr>
                     <th scope="row">OpenVPN</th>
-                    <td data-label="Baseado em"><span>OpenVPN 2</span></td>
+                    <td data-label="Cliente"><span>OpenVPN 2</span></td>
                     <td data-label="Autenticação"><span>Senha, certificado, código de uso único</span></td>
-                    <td data-label="Você fornece"><span>Um perfil <code>.ovpn</code></span></td>
+                    <td data-label="Você informa"><span>Um perfil <code>.ovpn</code></span></td>
                   </tr>
                   <tr>
                     <th scope="row">Fortinet SSL VPN</th>
-                    <td data-label="Baseado em"><span>openfortivpn</span></td>
+                    <td data-label="Cliente"><span>openfortivpn</span></td>
                     <td data-label="Autenticação"><span>Senha, código de uso único, SAML</span></td>
-                    <td data-label="Você fornece"><span>O endereço do gateway</span></td>
+                    <td data-label="Você informa"><span>O endereço do gateway</span></td>
                   </tr>
                   <tr>
                     <th scope="row">Azure VPN Gateway</th>
-                    <td data-label="Baseado em"><span>OpenVPN 2, compilação com patch</span></td>
+                    <td data-label="Cliente"><span>OpenVPN 2 com patch</span></td>
                     <td data-label="Autenticação"><span>Microsoft Entra ID</span></td>
-                    <td data-label="Você fornece"><span><code>azurevpnconfig.xml</code></span></td>
+                    <td data-label="Você informa"><span><code>azurevpnconfig.xml</code></span></td>
                   </tr>
                   <tr>
                     <th scope="row">Pangolin</th>
-                    <td data-label="Baseado em"><span>CLI oficial do Pangolin</span></td>
+                    <td data-label="Cliente"><span>CLI oficial do Pangolin</span></td>
                     <td data-label="Autenticação"><span>Autorização de dispositivo</span></td>
-                    <td data-label="Você fornece"><span>A URL do servidor</span></td>
+                    <td data-label="Você informa"><span>A URL do servidor</span></td>
                   </tr>
                 </tbody>
               </table>
             </div>
             <p class="footnote">
-              O FortiClient oficial e o Azure VPN Client não são usados nem necessários. Perfis WireGuard genéricos ainda não são suportados.
+              O FortiClient e o Azure VPN Client oficiais não são usados. Perfis WireGuard genéricos ainda não são suportados.
             </p>
           </div>
         </div>
@@ -337,37 +337,37 @@
       <section class="section" id="security">
         <div class="wrap split">
           <div class="split__head">
-            <h2>Garantias que não podem ser desligadas</h2>
+            <h2>Segurança</h2>
             <p>
-              O TunnelBoard lida com credenciais de VPN e direciona o tráfego do host; por isso, as propriedades importantes são requisitos do projeto, não configurações.
+              O TunnelBoard guarda credenciais de VPN e controla parte do tráfego do seu computador. Por isso, os itens abaixo valem sempre e não podem ser desativados.
             </p>
-            <p><a class="link" href="https://github.com/jhenrique09/tunnelboard/blob/main/SECURITY.md">Leia a política de segurança</a></p>
+            <p><a class="link" href="https://github.com/jhenrique09/tunnelboard/blob/main/SECURITY.md">Política de segurança</a></p>
           </div>
           <div class="split__body">
             <dl class="guarantees">
               <div>
-                <dt>Saudável significa funcionando</dt>
-                <dd>Uma conexão só é saudável quando o túnel está estabelecido, o kill switch está ativo e o endpoint aceita conexões. Um processo em execução não basta.</dd>
+                <dt>Status real da conexão</dt>
+                <dd>Uma conexão só aparece como saudável quando a VPN está estabelecida, o kill switch está ativo e o endpoint aceita conexões. O processo estar rodando não é suficiente.</dd>
               </div>
               <div>
-                <dt>Somente loopback</dt>
-                <dd>Os endpoints SOCKS5 e a interface local escutam em <code>127.0.0.1</code>. Não existe administração remota.</dd>
+                <dt>Acesso apenas local</dt>
+                <dd>Os endpoints SOCKS5 e a interface do aplicativo escutam apenas em <code>127.0.0.1</code>. Não há administração remota.</dd>
               </div>
               <div>
-                <dt>Segredos fora da linha de comando</dt>
-                <dd>Credenciais, códigos de uso único e tokens trafegam por stdin ou por um descritor protegido. Nunca aparecem em argumentos, em dumps de ambiente ou em logs.</dd>
+                <dt>Credenciais fora de argumentos e logs</dt>
+                <dd>Senhas, códigos de uso único e tokens são passados por stdin ou por um descritor protegido. Eles não aparecem em argumentos de comando, dumps de ambiente nem logs.</dd>
               </div>
               <div>
-                <dt>Nenhum privilégio silencioso</dt>
-                <dd>O aplicativo roda sem privilégios. O serviço de roteamento que cria a interface TUN só é instalado quando você pede e o sistema operacional aprova. O aplicativo nunca vê credenciais de administrador.</dd>
+                <dt>Privilégio só quando você autoriza</dt>
+                <dd>O aplicativo roda sem privilégios de administrador. O serviço de roteamento, que cria a interface TUN, só é instalado quando você pede e o sistema operacional aprova. O aplicativo nunca recebe a senha de administrador.</dd>
               </div>
               <div>
-                <dt>Imagens de origem conhecida</dt>
-                <dd>As imagens dos drivers são compiladas na sua máquina ou vêm dentro do instalador, verificadas por tamanho, SHA-256, plataforma e ID da imagem. Nada é baixado na inicialização.</dd>
+                <dt>Imagens verificadas</dt>
+                <dd>As imagens de contêiner vêm dentro do instalador e são verificadas por tamanho, SHA-256, plataforma e ID da imagem. Quem roda a partir do código-fonte compila as imagens na própria máquina. Nenhuma imagem é baixada de um registro.</dd>
               </div>
               <div>
-                <dt>Isolado por construção</dt>
-                <dd>Um contêiner e uma rede privada por conexão. Duas conexões nunca compartilham uma rede de contêiner.</dd>
+                <dt>Redes separadas</dt>
+                <dd>Cada conexão tem um contêiner e uma rede privada. Duas conexões nunca compartilham a mesma rede.</dd>
               </div>
             </dl>
           </div>
@@ -378,12 +378,12 @@
         <div class="wrap">
           <div class="section__head">
             <h2>Download</h2>
-            <p class="release" data-release>Os instaladores são publicados como arquivos das releases no GitHub.</p>
+            <p class="release" data-release>Os instaladores são publicados nas releases do GitHub.</p>
           </div>
 
           <div class="notice" data-no-release hidden>
-            <strong>Nenhuma versão foi publicada ainda.</strong>
-            Até a primeira versão ser publicada, você pode <a href="#source-build">compilá-lo a partir do código-fonte</a>.
+            <strong>Ainda não há versão publicada.</strong>
+            Enquanto isso, você pode <a href="#source-build">compilar a partir do código-fonte</a>.
           </div>
 
           <div class="platforms">
@@ -396,7 +396,7 @@
               <ul class="files" data-files>
                 <li><a class="file" href="https://github.com/jhenrique09/tunnelboard/releases"><span>Imagem de disco (.dmg)</span><span class="file__meta">GitHub Releases</span></a></li>
               </ul>
-              <p class="platform__note">As compilações para macOS ainda não são notarizadas. Autorize a primeira abertura em Ajustes do Sistema, Privacidade&nbsp;e&nbsp;Segurança.</p>
+              <p class="platform__note">O aplicativo ainda não é notarizado. Na primeira abertura, autorize em Ajustes do Sistema, Privacidade&nbsp;e&nbsp;Segurança.</p>
             </article>
 
             <article class="platform" data-platform="windows">
@@ -404,11 +404,11 @@
                 <h3>Windows</h3>
                 <span class="platform__tag" data-current-tag hidden>Seu sistema</span>
               </header>
-              <p class="platform__req">x64 e ARM64.</p>
+              <p class="platform__req">Windows 11, x64 e ARM64.</p>
               <ul class="files" data-files>
-                <li><a class="file" href="https://github.com/jhenrique09/tunnelboard/releases"><span>Instalador, MSI ou ZIP portátil</span><span class="file__meta">GitHub Releases</span></a></li>
+                <li><a class="file" href="https://github.com/jhenrique09/tunnelboard/releases"><span>Instalador ou ZIP portátil</span><span class="file__meta">GitHub Releases</span></a></li>
               </ul>
-              <p class="platform__note">As compilações ainda não são assinadas, então o SmartScreen avisa na primeira vez: escolha Mais informações e depois Executar assim mesmo. O MSI é voltado para implantações gerenciadas.</p>
+              <p class="platform__note">O instalador ainda não é assinado, então o SmartScreen avisa na primeira vez: escolha Mais informações e depois Executar assim mesmo.</p>
             </article>
 
             <article class="platform" data-platform="linux">
@@ -420,22 +420,21 @@
               <ul class="files" data-files>
                 <li><a class="file" href="https://github.com/jhenrique09/tunnelboard/releases"><span>DEB, RPM ou TAR.GZ portátil</span><span class="file__meta">GitHub Releases</span></a></li>
               </ul>
-              <p class="platform__note">Os pacotes se integram ao lançador de aplicativos, às atualizações e à remoção. O arquivo portátil traz o próprio desinstalador.</p>
+              <p class="platform__note">Os pacotes DEB e RPM adicionam o atalho do aplicativo e podem ser atualizados e removidos pelo gerenciador de pacotes. O TAR.GZ portátil traz o próprio desinstalador.</p>
             </article>
           </div>
 
           <div class="after-download">
             <div>
-              <h3>O que mais você precisa</h3>
+              <h3>Requisitos</h3>
               <ul class="plain">
                 <li>Um runtime de contêineres: Docker com Compose v2, OrbStack ou Podman.</li>
-                <li>O cofre de credenciais do sistema: Chaves (Keychain), Gerenciador de Credenciais ou Secret Service.</li>
-                <li>Aprovação de administrador uma única vez, quando você decidir configurar o serviço de roteamento pelo aplicativo. Instalar o TunnelBoard nunca instala nem inicia esse serviço por você.</li>
+                <li>Aprovação de administrador uma vez, quando você instalar o serviço de roteamento pelo aplicativo. Instalar o TunnelBoard não instala nem inicia esse serviço.</li>
               </ul>
             </div>
             <div>
-              <h3>Verifique o que você baixou</h3>
-              <p>Todo artefato é publicado com suas somas de verificação, um manifesto de compilação e um SBOM. Os pacotes para Linux também trazem um atestado de procedência da compilação.</p>
+              <h3>Como verificar o download</h3>
+              <p>Cada arquivo é publicado com checksum SHA-256, manifesto de build e SBOM. Os pacotes para Linux também têm um atestado de procedência do build.</p>
               <div class="code">
                 <pre><code>shasum -a 256 -c tunnelboard-*.SHA256SUMS
 gh attestation verify tunnelboard-*-linux-*.tar.gz \
@@ -447,9 +446,9 @@ gh attestation verify tunnelboard-*-linux-*.tar.gz \
 
           <div class="source-build" id="source-build">
             <div class="source-build__text">
-              <h3>Compile a partir do código-fonte</h3>
+              <h3>Compilar a partir do código-fonte</h3>
               <p>
-                Você precisa de Python 3.11 ou mais recente, Node.js e um runtime de contêineres. O <a href="https://github.com/jhenrique09/tunnelboard/blob/main/QUICK_START.md">guia de início rápido</a>, em inglês, continua a partir daqui com as imagens dos drivers e o serviço de roteamento.
+                Você precisa de Python 3.11 ou mais recente, Node.js e um runtime de contêineres. O <a href="https://github.com/jhenrique09/tunnelboard/blob/main/QUICK_START.md">guia de início rápido</a>, em inglês, explica o restante: imagens de contêiner e serviço de roteamento.
               </p>
             </div>
             <div class="code">
@@ -467,22 +466,22 @@ npm --prefix web ci</code></pre>
       <section class="section" id="source">
         <div class="wrap split">
           <div class="split__head">
-            <h2>Software livre, desenvolvido abertamente</h2>
+            <h2>Código aberto</h2>
           </div>
           <div class="split__body">
             <div class="prose">
               <p>
-                O TunnelBoard é licenciado sob a GNU General Public License, versão 3 ou posterior. Ele se apoia no sing-box, no OpenVPN, no openfortivpn e na CLI do Pangolin, cada um sob sua própria licença.
+                O TunnelBoard é software livre, sob a GNU General Public License, versão 3 ou posterior. Os componentes de terceiros mantêm as próprias licenças.
               </p>
               <p>
-                É usado todos os dias por seu mantenedor, e as versões seguem o versionamento semântico. O aplicativo pode verificar se há uma versão mais recente quando você pedir.
+                O mantenedor usa o TunnelBoard todos os dias. As versões seguem o versionamento semântico, e o aplicativo verifica se há versão nova quando você pede.
               </p>
             </div>
             <ul class="links">
-              <li><a href="https://github.com/jhenrique09/tunnelboard"><strong>Código-fonte</strong><span>Navegue pelo repositório</span></a></li>
+              <li><a href="https://github.com/jhenrique09/tunnelboard"><strong>Código-fonte</strong><span>Ver o repositório</span></a></li>
               <li><a href="https://github.com/jhenrique09/tunnelboard/releases"><strong>Versões</strong><span>Todas as versões e suas notas</span></a></li>
               <li><a href="https://github.com/jhenrique09/tunnelboard/issues"><strong>Issues</strong><span>Relate um bug ou proponha uma mudança</span></a></li>
-              <li><a href="https://github.com/jhenrique09/tunnelboard/blob/main/CONTRIBUTING.md"><strong>Como contribuir</strong><span>Ambiente, invariantes e validação</span></a></li>
+              <li><a href="https://github.com/jhenrique09/tunnelboard/blob/main/CONTRIBUTING.md"><strong>Como contribuir</strong><span>Ambiente, regras e validação</span></a></li>
               <li><a href="https://github.com/jhenrique09/tunnelboard/blob/main/SECURITY.md"><strong>Política de segurança</strong><span>Relate uma vulnerabilidade de forma privada</span></a></li>
               <li><a href="https://github.com/jhenrique09/tunnelboard/blob/main/LICENSE"><strong>Licença</strong><span>GPL-3.0-or-later</span></a></li>
             </ul>
@@ -493,32 +492,32 @@ npm --prefix web ci</code></pre>
       <section class="section section--band" id="faq">
         <div class="wrap split">
           <div class="split__head">
-            <h2>Perguntas</h2>
+            <h2>Perguntas frequentes</h2>
           </div>
           <div class="split__body faq">
             <details>
-              <summary>O TunnelBoard é um provedor de VPN?</summary>
-              <p>Não. O TunnelBoard não opera servidores nem vende acesso. Ele se conecta às VPNs às quais a sua empresa ou os seus clientes já deram acesso a você.</p>
+              <summary>O TunnelBoard é um serviço de VPN?</summary>
+              <p>Não. O TunnelBoard não tem servidores nem vende acesso. Ele conecta você às VPNs que a sua empresa ou os seus clientes já fornecem.</p>
             </details>
             <details>
-              <summary>Todo o meu tráfego passa por uma VPN?</summary>
-              <p>Não. Só os destinos que você atribuir a uma conexão passam por ela. Todo o resto continua usando a sua conexão normal.</p>
+              <summary>Todo o meu tráfego passa pela VPN?</summary>
+              <p>Não. Só os destinos que você adicionar a uma conexão passam por ela. O resto continua na sua conexão normal com a internet.</p>
             </details>
             <details>
               <summary>Preciso do Docker?</summary>
-              <p>Você precisa de um runtime de contêineres: Docker com Compose v2, OrbStack ou Podman. Cada conexão roda em seu próprio contêiner, e é isso que mantém os clientes de VPN longe do seu sistema.</p>
+              <p>Você precisa de um runtime de contêineres: Docker com Compose v2, OrbStack ou Podman. Cada conexão roda em um contêiner, e por isso nenhum cliente de VPN é instalado no seu sistema.</p>
             </details>
             <details>
               <summary>Por que ele pede aprovação de administrador?</summary>
-              <p>Criar a interface TUN e apontar o resolvedor de DNS para ela exige privilégio. Esse trabalho cabe ao Serviço de Roteamento do TunnelBoard, um pequeno serviço nativo gerenciado pelo launchd no macOS, pelo systemd no Linux e pelo Gerenciador de Controle de Serviços no Windows. Ele só é instalado quando você o configura pelo aplicativo, e o aplicativo em si continua sem privilégios.</p>
+              <p>Criar a interface TUN e configurar o DNS do sistema exige privilégio. Quem faz isso é o Serviço de Roteamento do TunnelBoard, um serviço nativo gerenciado pelo launchd no macOS, pelo systemd no Linux e pelo Gerenciador de Controle de Serviços no Windows. Ele só é instalado quando você pede, pelo aplicativo, e o aplicativo continua sem privilégios.</p>
             </details>
             <details>
               <summary>Existe linha de comando?</summary>
-              <p>Sim, a partir do código-fonte. O <code>python3 tunnelboard.py</code> gera a configuração, inicia e interrompe conexões, mostra o status e responde a desafios de autenticação. Ele usa apenas a biblioteca padrão do Python.</p>
+              <p>Sim, a partir do código-fonte. O <code>python3 tunnelboard.py</code> gera a configuração, inicia e para conexões, mostra o status e responde a desafios de login. Ele usa apenas a biblioteca padrão do Python.</p>
             </details>
             <details>
               <summary>O que acontece quando eu desinstalo?</summary>
-              <p>Remover o pacote interrompe e remove os contêineres do TunnelBoard, as imagens dos drivers e o serviço de roteamento. Suas conexões, os perfis importados e as credenciais salvas são mantidos. No macOS, use Preparar desinstalação nas Configurações antes de mover o aplicativo para o Lixo.</p>
+              <p>Remover o pacote para e apaga os contêineres do TunnelBoard, as imagens de contêiner e o serviço de roteamento. Suas conexões, os perfis importados e as senhas salvas são mantidos. No macOS, use Preparar desinstalação nas Configurações antes de mover o aplicativo para o Lixo.</p>
             </details>
           </div>
         </div>
@@ -532,7 +531,7 @@ npm --prefix web ci</code></pre>
             <img src="../assets/img/app-icon-96.png" width="24" height="24" alt="" loading="lazy">
             <span>TunnelBoard</span>
           </a>
-          <p>Seu hub multi-VPN.</p>
+          <p>Aplicativo de código aberto para usar várias VPNs corporativas ao mesmo tempo.</p>
         </div>
         <nav class="site-footer__links" aria-label="Projeto">
           <a href="https://github.com/jhenrique09/tunnelboard">GitHub</a>
@@ -544,11 +543,11 @@ npm --prefix web ci</code></pre>
       </div>
       <div class="wrap">
         <div class="site-footer__fine">
-          <p>Software livre sob a GPL-3.0-or-later. Os nomes de produtos citados aqui são marcas de seus respectivos donos; o TunnelBoard não é afiliado a eles nem endossado por eles.</p>
-          <p>Este site não usa cookies nem carrega scripts de terceiros. Ele guarda a sua escolha de idioma neste navegador, e a seção de download consulta a API do GitHub para obter a versão mais recente.</p>
+          <p>Software livre sob a GPL-3.0-or-later. Os nomes de produtos citados aqui são marcas de seus respectivos donos. O TunnelBoard não é afiliado a eles nem endossado por eles.</p>
+          <p>Este site não usa cookies nem scripts de terceiros. Ele guarda o idioma escolhido neste navegador, e a seção de download consulta a API do GitHub para saber a versão mais recente.</p>
         </div>
       </div>
     </footer>
-    <script type="application/json" id="messages">{"copy":"Copiar","copied":"Copiado","copy_failed":"Não copiado","release_version":"Versão {version}","release_published":"publicada em {date}","release_notes":"Notas da versão","release_all_files":"Todos os arquivos e checksums","release_prerelease":"Pré-lançamento","hero_release_label":"Versão mais recente","hero_prerelease_label":"Pré-lançamento mais recente","hero_pending":"Nenhuma versão publicada ainda; compile a partir do código-fonte.","pending_line":"Os instaladores serão publicados em {link} para as plataformas abaixo.","pending_meta":"Na primeira versão","file_label":"{format}, {arch}","format_dmg":"Imagem de disco","format_setup":"Instalador","format_msi":"MSI","format_zip":"ZIP portátil","format_deb":"DEB para Ubuntu","format_rpm":"RPM para Fedora","format_tar":"TAR.GZ portátil","arch_macos_arm64":"Apple Silicon","arch_macos_x86_64":"Intel","arch_windows_arm64":"ARM64","arch_windows_x86_64":"x64","arch_linux_arm64":"ARM64","arch_linux_x86_64":"x86-64","date_locale":"pt-BR"}</script>
+    <script type="application/json" id="messages">{"copy":"Copiar","copied":"Copiado","copy_failed":"Não copiado","release_version":"Versão {version}","release_published":"publicada em {date}","release_notes":"Notas da versão","release_all_files":"Todos os arquivos e checksums","release_prerelease":"Pré-lançamento","hero_release_label":"Versão mais recente","hero_prerelease_label":"Pré-lançamento mais recente","hero_pending":"Ainda não há versão publicada. Você pode compilar a partir do código-fonte.","pending_line":"Os instaladores serão publicados em {link} para as plataformas abaixo.","pending_meta":"Na primeira versão","file_label":"{format}, {arch}","format_dmg":"Imagem de disco","format_setup":"Instalador","format_zip":"ZIP portátil","format_deb":"DEB para Ubuntu","format_rpm":"RPM para Fedora","format_tar":"TAR.GZ portátil","arch_macos_arm64":"Apple Silicon","arch_macos_x86_64":"Intel","arch_windows_arm64":"ARM64","arch_windows_x86_64":"x64","arch_linux_arm64":"ARM64","arch_linux_x86_64":"x86-64","date_locale":"pt-BR"}</script>
   </body>
 </html>

@@ -57,7 +57,7 @@
         </a>
         <nav class="site-nav" aria-label="{{nav_label}}">
           <a href="#how">{{nav_how}}</a>
-          <a href="#drivers">{{nav_drivers}}</a>
+          <a href="#providers">{{nav_providers}}</a>
           <a href="#security">{{nav_security}}</a>
           <a href="#download">{{nav_download}}</a>
         </nav>
@@ -268,12 +268,12 @@
         </div>
       </section>
 
-      <section class="section section--band" id="drivers">
+      <section class="section section--band" id="providers">
         <div class="wrap split">
           <div class="split__head">
-            <h2>{{drivers_title}}</h2>
+            <h2>{{providers_title}}</h2>
             <p>
-              {{drivers_intro}}
+              {{providers_intro}}
             </p>
           </div>
           <div class="split__body">
@@ -281,42 +281,42 @@
               <table class="table">
                 <thead>
                   <tr>
-                    <th scope="col">{{drivers_col_driver}}</th>
-                    <th scope="col">{{drivers_col_built}}</th>
-                    <th scope="col">{{drivers_col_signin}}</th>
-                    <th scope="col">{{drivers_col_provide}}</th>
+                    <th scope="col">{{providers_col_provider}}</th>
+                    <th scope="col">{{providers_col_client}}</th>
+                    <th scope="col">{{providers_col_signin}}</th>
+                    <th scope="col">{{providers_col_provide}}</th>
                   </tr>
                 </thead>
                 <tbody>
                   <tr>
                     <th scope="row">OpenVPN</th>
-                    <td data-label="{{drivers_col_built}}"><span>OpenVPN 2</span></td>
-                    <td data-label="{{drivers_col_signin}}"><span>{{driver_openvpn_signin}}</span></td>
-                    <td data-label="{{drivers_col_provide}}"><span>{{{driver_openvpn_provide}}}</span></td>
+                    <td data-label="{{providers_col_client}}"><span>OpenVPN 2</span></td>
+                    <td data-label="{{providers_col_signin}}"><span>{{provider_openvpn_signin}}</span></td>
+                    <td data-label="{{providers_col_provide}}"><span>{{{provider_openvpn_provide}}}</span></td>
                   </tr>
                   <tr>
                     <th scope="row">Fortinet SSL VPN</th>
-                    <td data-label="{{drivers_col_built}}"><span>openfortivpn</span></td>
-                    <td data-label="{{drivers_col_signin}}"><span>{{driver_fortinet_signin}}</span></td>
-                    <td data-label="{{drivers_col_provide}}"><span>{{driver_fortinet_provide}}</span></td>
+                    <td data-label="{{providers_col_client}}"><span>openfortivpn</span></td>
+                    <td data-label="{{providers_col_signin}}"><span>{{provider_fortinet_signin}}</span></td>
+                    <td data-label="{{providers_col_provide}}"><span>{{provider_fortinet_provide}}</span></td>
                   </tr>
                   <tr>
                     <th scope="row">Azure VPN Gateway</th>
-                    <td data-label="{{drivers_col_built}}"><span>{{driver_azure_built}}</span></td>
-                    <td data-label="{{drivers_col_signin}}"><span>Microsoft Entra ID</span></td>
-                    <td data-label="{{drivers_col_provide}}"><span><code>azurevpnconfig.xml</code></span></td>
+                    <td data-label="{{providers_col_client}}"><span>{{provider_azure_client}}</span></td>
+                    <td data-label="{{providers_col_signin}}"><span>Microsoft Entra ID</span></td>
+                    <td data-label="{{providers_col_provide}}"><span><code>azurevpnconfig.xml</code></span></td>
                   </tr>
                   <tr>
                     <th scope="row">Pangolin</th>
-                    <td data-label="{{drivers_col_built}}"><span>{{driver_pangolin_built}}</span></td>
-                    <td data-label="{{drivers_col_signin}}"><span>{{driver_pangolin_signin}}</span></td>
-                    <td data-label="{{drivers_col_provide}}"><span>{{driver_pangolin_provide}}</span></td>
+                    <td data-label="{{providers_col_client}}"><span>{{provider_pangolin_client}}</span></td>
+                    <td data-label="{{providers_col_signin}}"><span>{{provider_pangolin_signin}}</span></td>
+                    <td data-label="{{providers_col_provide}}"><span>{{provider_pangolin_provide}}</span></td>
                   </tr>
                 </tbody>
               </table>
             </div>
             <p class="footnote">
-              {{drivers_footnote}}
+              {{providers_footnote}}
             </p>
           </div>
         </div>
@@ -418,7 +418,6 @@
               <ul class="plain">
                 <li>{{need1}}</li>
                 <li>{{need2}}</li>
-                <li>{{need3}}</li>
               </ul>
             </div>
             <div>

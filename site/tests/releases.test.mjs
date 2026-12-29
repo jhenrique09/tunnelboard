@@ -37,7 +37,6 @@ test('classifies every artifact the release workflow publishes', () => {
     'tunnelboard-1.2.3-macos-x86_64.dmg': ['macos', 'dmg', 'x86_64'],
     'tunnelboard-1.2.3-windows-x86_64-setup.exe': ['windows', 'setup', 'x86_64'],
     'tunnelboard-1.2.3-windows-arm64-setup.exe': ['windows', 'setup', 'arm64'],
-    'tunnelboard-1.2.3-windows-x86_64.msi': ['windows', 'msi', 'x86_64'],
     'tunnelboard-1.2.3-windows-arm64.zip': ['windows', 'zip', 'arm64'],
     'tunnelboard_1.2.3_amd64.deb': ['linux', 'deb', 'x86_64'],
     'tunnelboard_1.2.3_arm64.deb': ['linux', 'deb', 'arm64'],
@@ -63,6 +62,9 @@ test('ignores metadata, checksums, and foreign files', () => {
     'tunnelboard-1.2.3-linux-x86_64.build-manifest.json',
     'tunnelboard-1.2.3-linux-x86_64.sbom.json',
     'tunnelboard-1.2.3-windows-x86_64.notices.txt',
+    // Setup installs this package, so the page does not offer it.
+    'tunnelboard-1.0.0-windows-x86_64.msi',
+    'tunnelboard-1.0.0-windows-arm64.msi',
     'other-1.2.3-macos-arm64.dmg',
     '',
     undefined,
@@ -134,7 +136,7 @@ test('summarizes a release with recommended formats first', () => {
   assert.equal(summary.prerelease, false);
   assert.deepEqual(
     summary.downloads.windows.map((entry) => `${entry.format}/${entry.arch}`),
-    ['setup/x86_64', 'setup/arm64', 'msi/x86_64', 'zip/x86_64'],
+    ['setup/x86_64', 'setup/arm64', 'zip/x86_64'],
   );
   assert.deepEqual(
     summary.downloads.macos.map((entry) => entry.arch),

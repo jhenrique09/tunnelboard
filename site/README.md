@@ -46,9 +46,12 @@ Never edit a generated page by hand: the next build overwrites it.
 - Screenshots are captures of the real interface rendered from fixture data. Use
   only neutral identifiers in them: `customer-a`, reserved example domains, and
   private address ranges. Never capture a real configuration.
-- Keep every claim on the page true of the current `main`. When a driver, a
+- Keep every claim on the page true of the current `main`. When a provider, a
   platform, a package format, or a security property changes, update the catalogs
   in the same change.
+- The page calls a driver a provider. Do not name every third-party component in
+  running text, so a new provider needs only a new row in the table.
+- Write plainly: say what the application does, without slogans.
 
 ## Languages
 
