@@ -197,6 +197,7 @@
   "error.credential_store.corrupt": "The saved credential in the system credential vault is unreadable.",
   "error.internal": "The operation failed unexpectedly.",
   "error.service_setup_failed": "The routing service setup did not finish. The installer's output is in today's application log.",
+  "error.update_check_failed": "TunnelBoard could not check for updates. Check the internet connection and try again.",
   "error.archive_key_invalid": "The secret key is invalid for this connection archive.",
   "error.archive_crypto_unavailable": "Secure connection archive encryption is unavailable in this installation.",
   "error.runtime_unavailable": "The container runtime is unavailable.",

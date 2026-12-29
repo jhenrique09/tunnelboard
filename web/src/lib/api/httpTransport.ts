@@ -53,6 +53,7 @@ export function httpRequest(
   switch (operation) {
     case 'system': return { path: '/api/v1/system' };
     case 'window_action': throw new Error('window_action_unavailable');
+    case 'check_for_updates': return { path: '/api/v1/updates/check', init: { method: 'POST' } };
     case 'application_preferences': return { path: '/api/v1/preferences' };
     case 'update_application_preferences': return { path: '/api/v1/preferences', init: json('PUT', payload) };
     case 'drivers': return { path: '/api/v1/drivers' };

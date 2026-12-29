@@ -92,6 +92,7 @@ class DesktopBridge:
         self._operations: dict[str, Callable[[dict[str, Any]], Any]] = {
             "system": self._system_info,
             "window_action": self._window_action,
+            "check_for_updates": lambda _payload: application.check_for_updates(),
             "application_preferences": lambda _payload: application.application_preferences(),
             "update_application_preferences": self._update_application_preferences,
             "drivers": lambda _payload: application.drivers(),

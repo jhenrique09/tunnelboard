@@ -117,6 +117,7 @@ from .services import DEFAULT_SERVICE_LOG_TAIL, MAX_SERVICE_LOG_TAIL, native_ser
 from .storage import ConfigRepository
 from .tunnel import TunnelAdapter
 from .tray import AutostartManager
+from .updates import check_for_updates
 
 
 API_VERSION = "v1"
@@ -1254,6 +1255,10 @@ class TunnelBoardApplication:
                 preference, accept_language=accept_language
             ),
         }
+
+    def check_for_updates(self) -> dict[str, str | None]:
+        """Look up the newest published release; only ever on the operator's request."""
+        return check_for_updates(application_build_info(self.paths))
 
     def application_preferences(self) -> dict[str, bool | str]:
         return self.preferences.read().to_dict()

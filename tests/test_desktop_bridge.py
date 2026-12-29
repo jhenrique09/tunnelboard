@@ -33,6 +33,9 @@ class StubApplication:
     def system_info(self, *, transport):
         return {"transport": transport, "api_version": "v1"}
 
+    def check_for_updates(self):
+        return {"status": "current"}
+
     def prerequisites(self):
         raise TunnelBoardError("bounded failure")
 
@@ -88,6 +91,13 @@ class StubApplication:
     def save_first_resource(self, client, request):
         self.resource_setup_calls.append(("save", client, request))
         return {"client": client, "activation_pending": True}
+
+    def test_update_check_is_a_declared_operation(self):
+        response = self.bridge.invoke(
+            self.session.token, "request_12345678", "check_for_updates", {}
+        )
+        self.assertTrue(response["ok"], response)
+        self.assertEqual(response["result"], {"status": "current"})
 
     def test_first_resource(self, client, destination, port):
         self.resource_setup_calls.append(("test", client, destination, port))

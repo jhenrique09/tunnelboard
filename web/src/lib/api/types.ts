@@ -56,6 +56,17 @@ export interface SystemInfo {
   effective_locale: 'en' | 'pt-BR';
 }
 
+export interface UpdateCheck {
+  /** `development` is a build without a release version to compare. */
+  status: 'available' | 'current' | 'development';
+  current_version: string;
+  latest_version: string | null;
+  published_at: string | null;
+  release_url: string;
+  /** The package matching this installation, when a newer release carries one. */
+  download_url: string | null;
+}
+
 export interface ApplicationPreferences {
   show_in_tray: boolean;
   start_at_login: boolean;

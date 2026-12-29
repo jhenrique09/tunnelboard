@@ -117,7 +117,7 @@
       <button class="menu-item" role="menuitem" tabindex="-1" disabled={dashboard.vpns.length === 0 || dashboard.connectionActionsBusy} onclick={() => (dialogs.transferMode = 'export')}><span class="menu-label"><Download size={15} /> {t('transfer_export_title')}</span></button>
       <button class="menu-item" role="menuitem" tabindex="-1" disabled={dashboard.connectionActionsBusy} onclick={() => (dialogs.transferMode = 'import')}><span class="menu-label"><Upload size={15} /> {t('transfer_import_title')}</span></button>
       <div class="menu-separator" role="separator"></div>
-      <button class="menu-item" role="menuitem" tabindex="-1" disabled title={t('page_updates_future')}><span class="menu-label"><RefreshCw size={15} /> {t('page_check_updates')}</span></button>
+      <button class="menu-item" role="menuitem" tabindex="-1" onclick={() => (dialogs.updatesOpen = true)}><span class="menu-label"><RefreshCw size={15} /> {t('page_check_updates')}</span></button>
       <button class="menu-item" role="menuitem" tabindex="-1" onclick={() => (dialogs.aboutOpen = true)}><span class="menu-label"><Info size={15} /> {t('about_title')}</span></button>
     </Menu>
   </div>

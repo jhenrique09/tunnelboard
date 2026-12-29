@@ -478,6 +478,11 @@ def create_app(
             "csrf_token": token,
         }
 
+    # POST, so the loopback origin and CSRF checks guard the outbound request.
+    @app.post(f"/api/{API_VERSION}/updates/check")
+    def check_for_updates():
+        return domain.check_for_updates()
+
     @app.get(f"/api/{API_VERSION}/preferences")
     def application_preferences():
         return domain.application_preferences()

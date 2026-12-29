@@ -34,6 +34,15 @@ describe('dialog state', () => {
     expect(dialogs.pendingRouteSyncConnection).toBeNull();
   });
 
+  it('keeps a requested review waiting behind the update check', () => {
+    const dialogs = new DialogState();
+    dialogs.updatesOpen = true;
+    expect(dialogs.requestRouteSyncReview('customer-a')).toBe(false);
+
+    dialogs.updatesOpen = false;
+    expect(dialogs.openPendingRouteSyncReview()).toBe(true);
+  });
+
   it('never replaces a busy review, and opens the request once it is closed', () => {
     const dialogs = new DialogState();
     expect(dialogs.requestRouteSyncReview('customer-a')).toBe(true);

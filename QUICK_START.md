@@ -221,11 +221,18 @@ login. **Quit** stops only the current presentation (and the Python web server i
 browser mode); it does not stop containers or host routing. **Stop all containers
 and quit** cleans up the configured containers and sing-box before exiting.
 
-The application menu beside **Add connection** contains **About TunnelBoard**, a disabled
-update check reserved for a future release, and **Settings**. **Show in system tray**
+The application menu beside **Add connection** contains **Check for updates**, **About
+TunnelBoard**, and **Settings**. **Show in system tray**
 is enabled by default; **Start automatically with the system** is opt-in. Tray
 visibility takes effect on the next application launch, while login startup is
 updated immediately.
+
+**Check for updates** asks the GitHub API for the newest stable release when you open
+it, and never on its own. It sends no identifier beyond the application name. When a
+newer version exists it links to the package matching your installation, which your
+browser downloads; TunnelBoard never downloads or installs an update itself. A source
+checkout or an internal build has no release version to compare and only shows the
+latest release.
 
 **About TunnelBoard** also identifies the running build. A source checkout shows
 version `dev` and channel **Development**; continuous and release artifacts add their

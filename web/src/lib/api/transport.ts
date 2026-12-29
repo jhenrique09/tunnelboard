@@ -7,6 +7,7 @@ import { formatMessage } from '#lib/i18n.ts';
 export type OperationName =
   | 'system'
   | 'window_action'
+  | 'check_for_updates'
   | 'application_preferences'
   | 'update_application_preferences'
   | 'drivers'

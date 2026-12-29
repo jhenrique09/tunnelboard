@@ -197,6 +197,7 @@
   "error.credential_store.corrupt": "A credencial salva no cofre de credenciais do sistema está ilegível.",
   "error.internal": "A operação falhou inesperadamente.",
   "error.service_setup_failed": "A configuração do serviço de roteamento não foi concluída. A saída do instalador está no log do aplicativo de hoje.",
+  "error.update_check_failed": "O TunnelBoard não conseguiu verificar atualizações. Confira a conexão com a internet e tente novamente.",
   "error.archive_key_invalid": "A chave secreta é inválida para este arquivo de conexões.",
   "error.archive_crypto_unavailable": "A criptografia segura de arquivos de conexões não está disponível nesta instalação.",
   "error.runtime_unavailable": "O ambiente de contêineres não está disponível.",

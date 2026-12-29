@@ -40,6 +40,7 @@ import type {
   RouteValue,
   SystemInfo,
   UiAction,
+  UpdateCheck,
   VpnSnapshot,
   VpnStatusEvent,
   VpnSummary
@@ -169,6 +170,10 @@ export class TunnelBoardClient {
 
   windowAction(action: DesktopWindowAction): Promise<DesktopWindowActionResult> {
     return this.request('window_action', { action });
+  }
+
+  checkForUpdates(): Promise<UpdateCheck> {
+    return this.request('check_for_updates');
   }
 
   applicationPreferences(): Promise<ApplicationPreferences> {

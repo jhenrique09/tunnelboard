@@ -293,7 +293,11 @@ class IntegratedWebServerTestCase(unittest.TestCase):
         self.assertIn("about_build_channel", about)
         self.assertIn("about_source_commit", about)
         self.assertIn("about_build_target", about)
-        self.assertIn("t('page_check_updates')", bar)
+        self.assertIn(
+            "onclick={() => (dialogs.updatesOpen = true)}><span class=\"menu-label\">"
+            "<RefreshCw size={15} /> {t('page_check_updates')}",
+            bar,
+        )
         self.assertNotIn("t('page_coming_soon')", bar)
         self.assertIn("t('settings_tray_label')", settings)
         self.assertIn("t('settings_login_label')", settings)

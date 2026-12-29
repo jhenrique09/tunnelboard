@@ -27,6 +27,7 @@
   import RoutingHistoryDialog from './RoutingHistoryDialog.svelte';
   import RouteSyncReview from './RouteSyncReview.svelte';
   import ServiceLogsDialog from './ServiceLogsDialog.svelte';
+  import UpdateDialog from './UpdateDialog.svelte';
 
   let {
     client,
@@ -288,6 +289,10 @@
     packageFormat={dashboard.systemInfo?.package_format ?? 'checkout'}
     onclose={() => (dialogs.aboutOpen = false)}
   />
+{/if}
+
+{#if dialogs.updatesOpen}
+  <UpdateDialog {client} onclose={() => (dialogs.updatesOpen = false)} />
 {/if}
 
 {#if dialogs.settingsOpen && preferences}

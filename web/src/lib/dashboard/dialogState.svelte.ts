@@ -77,6 +77,7 @@ export class DialogState {
   confirmation = $state<ConfirmationRequest | null>(null);
   applicationMenuOpen = $state(false);
   aboutOpen = $state(false);
+  updatesOpen = $state(false);
   settingsOpen = $state(false);
   /** The connection whose "Update networks from VPN" review is open. */
   routeSyncConnection = $state<string | null>(null);
@@ -130,6 +131,7 @@ export class DialogState {
         this.transferMode ||
         this.confirmation ||
         this.aboutOpen ||
+        this.updatesOpen ||
         this.settingsOpen ||
         (this.routeSyncConnection !== null && this.routeSyncBusy)
     );

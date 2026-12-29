@@ -115,6 +115,7 @@ const structuredMessages: Record<string, MessageId> = {
   'host_tun.state.unsupported': 'host_tun_state_unsupported',
   'host_tun.remediation': 'host_tun_remediation',
   'error.service_setup_failed': 'error_service_setup_failed',
+  'error.update_check_failed': 'error_update_check_failed',
   'error.archive_key_invalid': 'transfer_key_invalid',
   'error.archive_crypto_unavailable': 'transfer_crypto_unavailable',
   'error.invalid_host': 'error_invalid_host',

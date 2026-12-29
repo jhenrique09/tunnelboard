@@ -26,6 +26,7 @@ from tunnelboard.operations import OperationExecutor, OperationStore
 from tunnelboard.prerequisites import CheckResult, PrerequisiteReport
 from tunnelboard.preferences import ApplicationPreferences
 from tunnelboard.storage import ConfigRepository
+from tunnelboard.updates import update_check_error
 from tunnelboard.route_apply import RouteApplyStatus
 from tunnelboard.runtime import RuntimeAvailability
 from tunnelboard.services import NativeServiceLogs
@@ -183,6 +184,27 @@ class ApiTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.json()["csrf_token"], "test-csrf-token")
         self.assertEqual(response.headers["x-frame-options"], "DENY")
         self.assertEqual(response.headers["cache-control"], "no-store")
+
+    async def test_update_check_requires_csrf_and_reports_failures_as_a_coded_error(self):
+        released = {"status": "available", "latest_version": "1.0.0"}
+        with patch("tunnelboard.application.check_for_updates", return_value=released) as check:
+            refused = await self.client.post("/api/v1/updates/check")
+            self.assertEqual(refused.status_code, 403)
+            check.assert_not_called()
+            response = await self.client.post(
+                "/api/v1/updates/check", headers=self.mutable_headers
+            )
+        self.assertEqual(response.json(), released)
+
+        with patch(
+            "tunnelboard.application.check_for_updates",
+            side_effect=update_check_error("offline"),
+        ):
+            failed = await self.client.post(
+                "/api/v1/updates/check", headers=self.mutable_headers
+            )
+        self.assertGreaterEqual(failed.status_code, 400)
+        self.assertEqual(failed.json()["code"], "error.update_check_failed")
 
     async def test_destination_diagnostic_runs_off_loop_and_enforces_strict_payload(self):
         calls = []
