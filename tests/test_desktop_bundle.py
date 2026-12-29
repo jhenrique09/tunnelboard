@@ -679,6 +679,7 @@ Load command 9
             "desktop-build.yml",
             "desktop-release.yml",
             "desktop-validate.yml",
+            "site.yml",
         ):
             source = (root / ".github/workflows" / name).read_text(encoding="utf-8")
             uses = re.findall(r"uses: (actions/[^@\s]+)@([^\s]+)", source)

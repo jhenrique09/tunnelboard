@@ -383,7 +383,7 @@
 
           <div class="notice" data-no-release hidden>
             <strong>No release has been published yet.</strong>
-            TunnelBoard is pre-1.0. Until the first version is tagged, you can <a href="#source-build">build it from source</a>.
+            Until the first version is published, you can <a href="#source-build">build it from source</a>.
           </div>
 
           <div class="platforms">
@@ -408,7 +408,7 @@
               <ul class="files" data-files>
                 <li><a class="file" href="https://github.com/jhenrique09/tunnelboard/releases"><span>Installer, MSI, or portable ZIP</span><span class="file__meta">GitHub Releases</span></a></li>
               </ul>
-              <p class="platform__note">Use the installer on a personal machine. The MSI is meant for managed deployments.</p>
+              <p class="platform__note">Builds are not signed yet, so SmartScreen warns the first time: choose More info, then Run anyway. The MSI is meant for managed deployments.</p>
             </article>
 
             <article class="platform" data-platform="linux">
@@ -449,7 +449,7 @@ gh attestation verify tunnelboard-*-linux-*.tar.gz \
             <div class="source-build__text">
               <h3>Build from source</h3>
               <p>
-                You need Python 3.10 or newer, Node.js, and a container runtime. The <a href="https://github.com/jhenrique09/tunnelboard/blob/main/QUICK_START.md">quick start guide</a> continues from here with driver images and the routing service.
+                You need Python 3.11 or newer, Node.js, and a container runtime. The <a href="https://github.com/jhenrique09/tunnelboard/blob/main/QUICK_START.md">quick start guide</a> continues from here with driver images and the routing service.
               </p>
             </div>
             <div class="code">
@@ -475,7 +475,7 @@ npm --prefix web ci</code></pre>
                 TunnelBoard is licensed under the GNU General Public License, version 3 or later. It builds on sing-box, OpenVPN, openfortivpn, and the Pangolin CLI, each under its own license.
               </p>
               <p>
-                The project is pre-1.0. It is used every day by its maintainer and the routing model is settled, but packaging details and the configuration format can still change between versions.
+                It is used every day by its maintainer, and releases follow semantic versioning. The app can check for a newer version when you ask it to.
               </p>
             </div>
             <ul class="links">
@@ -549,6 +549,6 @@ npm --prefix web ci</code></pre>
         </div>
       </div>
     </footer>
-    <script type="application/json" id="messages">{"copy":"Copy","copied":"Copied","copy_failed":"Not copied","release_version":"Version {version}","release_published":"published {date}","release_notes":"Release notes","release_all_files":"All files and checksums","release_prerelease":"Pre-release","hero_release_label":"Latest release","hero_prerelease_label":"Latest pre-release","hero_pending":"Pre-1.0: no release published yet, build it from source.","pending_line":"Installers will be published on {link} for the platforms below.","pending_meta":"With the first release","file_label":"{format}, {arch}","format_dmg":"Disk image","format_setup":"Installer","format_msi":"MSI","format_zip":"Portable ZIP","format_deb":"Ubuntu DEB","format_rpm":"Fedora RPM","format_tar":"Portable TAR.GZ","arch_macos_arm64":"Apple silicon","arch_macos_x86_64":"Intel","arch_windows_arm64":"ARM64","arch_windows_x86_64":"x64","arch_linux_arm64":"ARM64","arch_linux_x86_64":"x86-64","date_locale":"en-GB"}</script>
+    <script type="application/json" id="messages">{"copy":"Copy","copied":"Copied","copy_failed":"Not copied","release_version":"Version {version}","release_published":"published {date}","release_notes":"Release notes","release_all_files":"All files and checksums","release_prerelease":"Pre-release","hero_release_label":"Latest release","hero_prerelease_label":"Latest pre-release","hero_pending":"No release published yet, build it from source.","pending_line":"Installers will be published on {link} for the platforms below.","pending_meta":"With the first release","file_label":"{format}, {arch}","format_dmg":"Disk image","format_setup":"Installer","format_msi":"MSI","format_zip":"Portable ZIP","format_deb":"Ubuntu DEB","format_rpm":"Fedora RPM","format_tar":"Portable TAR.GZ","arch_macos_arm64":"Apple silicon","arch_macos_x86_64":"Intel","arch_windows_arm64":"ARM64","arch_windows_x86_64":"x64","arch_linux_arm64":"ARM64","arch_linux_x86_64":"x86-64","date_locale":"en-GB"}</script>
   </body>
 </html>

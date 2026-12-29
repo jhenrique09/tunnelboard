@@ -383,7 +383,7 @@
 
           <div class="notice" data-no-release hidden>
             <strong>Nenhuma versão foi publicada ainda.</strong>
-            O TunnelBoard está em fase pré-1.0. Até a primeira versão ser lançada, você pode <a href="#source-build">compilá-lo a partir do código-fonte</a>.
+            Até a primeira versão ser publicada, você pode <a href="#source-build">compilá-lo a partir do código-fonte</a>.
           </div>
 
           <div class="platforms">
@@ -408,7 +408,7 @@
               <ul class="files" data-files>
                 <li><a class="file" href="https://github.com/jhenrique09/tunnelboard/releases"><span>Instalador, MSI ou ZIP portátil</span><span class="file__meta">GitHub Releases</span></a></li>
               </ul>
-              <p class="platform__note">Use o instalador em uma máquina pessoal. O MSI é voltado para implantações gerenciadas.</p>
+              <p class="platform__note">As compilações ainda não são assinadas, então o SmartScreen avisa na primeira vez: escolha Mais informações e depois Executar assim mesmo. O MSI é voltado para implantações gerenciadas.</p>
             </article>
 
             <article class="platform" data-platform="linux">
@@ -449,7 +449,7 @@ gh attestation verify tunnelboard-*-linux-*.tar.gz \
             <div class="source-build__text">
               <h3>Compile a partir do código-fonte</h3>
               <p>
-                Você precisa de Python 3.10 ou mais recente, Node.js e um runtime de contêineres. O <a href="https://github.com/jhenrique09/tunnelboard/blob/main/QUICK_START.md">guia de início rápido</a>, em inglês, continua a partir daqui com as imagens dos drivers e o serviço de roteamento.
+                Você precisa de Python 3.11 ou mais recente, Node.js e um runtime de contêineres. O <a href="https://github.com/jhenrique09/tunnelboard/blob/main/QUICK_START.md">guia de início rápido</a>, em inglês, continua a partir daqui com as imagens dos drivers e o serviço de roteamento.
               </p>
             </div>
             <div class="code">
@@ -475,7 +475,7 @@ npm --prefix web ci</code></pre>
                 O TunnelBoard é licenciado sob a GNU General Public License, versão 3 ou posterior. Ele se apoia no sing-box, no OpenVPN, no openfortivpn e na CLI do Pangolin, cada um sob sua própria licença.
               </p>
               <p>
-                O projeto está em fase pré-1.0. É usado todos os dias por seu mantenedor e o modelo de roteamento está consolidado, mas detalhes de empacotamento e o formato de configuração ainda podem mudar entre versões.
+                É usado todos os dias por seu mantenedor, e as versões seguem o versionamento semântico. O aplicativo pode verificar se há uma versão mais recente quando você pedir.
               </p>
             </div>
             <ul class="links">
@@ -549,6 +549,6 @@ npm --prefix web ci</code></pre>
         </div>
       </div>
     </footer>
-    <script type="application/json" id="messages">{"copy":"Copiar","copied":"Copiado","copy_failed":"Não copiado","release_version":"Versão {version}","release_published":"publicada em {date}","release_notes":"Notas da versão","release_all_files":"Todos os arquivos e checksums","release_prerelease":"Pré-lançamento","hero_release_label":"Versão mais recente","hero_prerelease_label":"Pré-lançamento mais recente","hero_pending":"Pré-1.0: nenhuma versão publicada ainda; compile a partir do código-fonte.","pending_line":"Os instaladores serão publicados em {link} para as plataformas abaixo.","pending_meta":"Na primeira versão","file_label":"{format}, {arch}","format_dmg":"Imagem de disco","format_setup":"Instalador","format_msi":"MSI","format_zip":"ZIP portátil","format_deb":"DEB para Ubuntu","format_rpm":"RPM para Fedora","format_tar":"TAR.GZ portátil","arch_macos_arm64":"Apple Silicon","arch_macos_x86_64":"Intel","arch_windows_arm64":"ARM64","arch_windows_x86_64":"x64","arch_linux_arm64":"ARM64","arch_linux_x86_64":"x86-64","date_locale":"pt-BR"}</script>
+    <script type="application/json" id="messages">{"copy":"Copiar","copied":"Copiado","copy_failed":"Não copiado","release_version":"Versão {version}","release_published":"publicada em {date}","release_notes":"Notas da versão","release_all_files":"Todos os arquivos e checksums","release_prerelease":"Pré-lançamento","hero_release_label":"Versão mais recente","hero_prerelease_label":"Pré-lançamento mais recente","hero_pending":"Nenhuma versão publicada ainda; compile a partir do código-fonte.","pending_line":"Os instaladores serão publicados em {link} para as plataformas abaixo.","pending_meta":"Na primeira versão","file_label":"{format}, {arch}","format_dmg":"Imagem de disco","format_setup":"Instalador","format_msi":"MSI","format_zip":"ZIP portátil","format_deb":"DEB para Ubuntu","format_rpm":"RPM para Fedora","format_tar":"TAR.GZ portátil","arch_macos_arm64":"Apple Silicon","arch_macos_x86_64":"Intel","arch_windows_arm64":"ARM64","arch_windows_x86_64":"x64","arch_linux_arm64":"ARM64","arch_linux_x86_64":"x86-64","date_locale":"pt-BR"}</script>
   </body>
 </html>

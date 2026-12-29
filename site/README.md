@@ -102,7 +102,17 @@ the real backend, a container, or the desktop shell for this.
 
 ## Hosting
 
-Any static host works: publish `public/` at the root of `tunnelboard.app` and serve
-`404.html` for unknown paths. Hosts that look for the nearest `404.html` also pick
-up the translated one. Hosting, DNS, and the `www` redirect are owner actions and
-are not configured by this repository.
+GitHub Pages serves `public/` at [tunnelboard.app](https://tunnelboard.app). The
+`Site` workflow tests the site and publishes it on every push to `main` that changes
+`site/`, and it can be started by hand:
+
+```bash
+gh workflow run site.yml --ref main
+```
+
+The custom domain is a setting of the repository (**Settings > Pages**), so no `CNAME`
+file is needed. DNS is an owner action: the apex needs the four `A` and four `AAAA`
+records that
+[GitHub documents](https://docs.github.com/en/pages/configuring-a-custom-domain-for-your-github-pages-site/managing-a-custom-domain-for-your-github-pages-site),
+and `www` a `CNAME` to `jhenrique09.github.io`, which Pages then redirects to the apex.
+Pages serves the root `404.html` for every unknown path, in both languages.
