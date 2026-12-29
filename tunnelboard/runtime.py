@@ -551,6 +551,11 @@ def inspect_docker(executable: str, runner: Runner = default_runner) -> RuntimeA
             "incompatible", "Docker returned invalid daemon metadata"
         ) from error
 
+    if isinstance(info, dict) and isinstance(info.get("host"), dict):
+        # `podman-docker` installs a `docker` command that runs Podman. Reporting it
+        # as Docker would hide that it is rootless and choose Docker's arguments.
+        return inspect_podman(executable, runner)
+
     compose = runner([executable, "compose", "version", "--short"])
     if compose.returncode != 0:
         raise _compose_probe_error(compose, "Docker Compose v2 is unavailable")
