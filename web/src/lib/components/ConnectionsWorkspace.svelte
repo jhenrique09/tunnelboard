@@ -234,8 +234,6 @@
 <style>
   .connections-workspace { display: flex; min-height: calc(100vh - 3.75rem); align-items: stretch; }
   .connection-list { min-width: 0; flex: 1; padding: 0.75rem 1.5rem 1.5rem; }
-  /* Past this width a row's status and actions drift too far from its name. */
-  .connection-list > * { max-width: 76rem; }
   .organization-toolbar { display: grid; grid-template-columns: minmax(16rem, 1fr) auto; align-items: stretch; gap: .5rem; margin: .625rem 0 .75rem; }
   .search-field { display: flex; width: 100%; min-width: 0; min-height: 2.125rem; align-items: center; gap: .5rem; padding: 0 .25rem 0 .625rem; border: 1px solid var(--line); border-radius: 8px; color: var(--ink3); background: var(--card); transition: border-color .15s ease, box-shadow .15s ease, color .15s ease; }
   .search-field:focus-within { border-color: color-mix(in srgb, var(--acc) 58%, var(--line)); color: var(--acc); box-shadow: 0 0 0 3px var(--acc-soft); }
