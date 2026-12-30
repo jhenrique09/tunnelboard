@@ -208,9 +208,9 @@ class OperatorLookupTests(LookupTestCase):
             self.lookup({}, "10.20.0.5")
 
     def test_a_suffix_is_never_suggested_for_a_whole_registry(self):
-        self.assertIsNone(suggested_suffix("customer.com.br"))
+        self.assertIsNone(suggested_suffix("customer-a.com.br"))
         self.assertIsNone(suggested_suffix("example.com"))
-        self.assertEqual(suggested_suffix("app.customer.com.br"), "*.customer.com.br")
+        self.assertEqual(suggested_suffix("app.customer-a.com.br"), "*.customer-a.com.br")
 
 
 def sing_box_binary() -> str | None:
