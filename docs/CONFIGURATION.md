@@ -61,8 +61,14 @@ connection's own VPN offered and the operator accepted in review:
 {"type": "network", "value": "10.20.0.0/16", "origin": "vpn"}
 ```
 
-`origin` is accepted only on `network` routes and only with the value `vpn`; a route
-without it was added by the operator. It never reaches the generated sing-box
+The same marks a domain the VPN announced, which is always a wildcard:
+
+```json
+{"type": "domain", "value": "*.corp.customer-a.example", "origin": "vpn"}
+```
+
+`origin` is accepted only on `network` routes and on wildcard `domain` routes, and only
+with the value `vpn`; a route without it was added by the operator. It never reaches the generated sing-box
 configuration, so a change that only affects `origin` needs no route activation.
 Editing a route in the route dialog makes it a route added by you. Every other route
 change, routing-history restore, export, and import keeps `origin` unchanged.

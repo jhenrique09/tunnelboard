@@ -54,17 +54,19 @@ def routes_document(
     pool=(),
     infrastructure=(),
     truncated=False,
+    domains=(),
 ):
     if state != "ready":
         # Only a ready document carries values, as the contract requires.
         networks, pool, infrastructure, full_tunnel, truncated = (), (), (), False, False
+        domains = ()
     parsed = [ipaddress.ip_network(item) for item in networks]
     pool_parsed = [ipaddress.ip_network(item) for item in pool]
     top, covered = collapse_contained(parsed)
     return {
         "contract_version": "1",
         "state": state,
-        "sha256": offer_fingerprint(parsed, pool_parsed, full_tunnel) if state == "ready" else None,
+        "sha256": offer_fingerprint(parsed, pool_parsed, full_tunnel, domains) if state == "ready" else None,
         "full_tunnel": full_tunnel,
         "truncated": truncated,
         "count": len(top),
@@ -72,6 +74,7 @@ def routes_document(
         "covered": [str(item) for item in covered],
         "pool": [str(item) for item in pool_parsed],
         "infrastructure": list(infrastructure),
+        **({"domains": sorted(domains)} if domains else {}),
     }
 
 

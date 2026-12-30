@@ -165,7 +165,11 @@ class ConfiguredRoute:
 
 
 ROUTE_ORIGIN_VPN = "vpn"
-"""The only accepted ``origin``: a network route managed by the connection's VPN offer."""
+"""The only accepted ``origin``: a route managed by the connection's VPN offer.
+
+A VPN offers networks and DNS suffixes, so only network routes and wildcard domain
+routes may carry it.
+"""
 
 
 @dataclass(frozen=True)
@@ -892,9 +896,13 @@ def parse_clients(items: list[Any]) -> tuple[Client, ...]:
             route_value = require_string(route.get("value"), f"{route_label}.value")
             alias_value = route.get("alias")
             origin_value = route.get("origin")
-            if "origin" in route and route_type != "network":
+            if "origin" in route and not (
+                route_type == "network"
+                or (route_type == "domain" and route_value.startswith("*."))
+            ):
                 raise TunnelBoardError(
-                    f"{route_label}.origin is supported only for network routes"
+                    f"{route_label}.origin is supported only for network routes and "
+                    "wildcard domain routes"
                 )
             if "origin" in route and origin_value != ROUTE_ORIGIN_VPN:
                 raise TunnelBoardError(f"{route_label}.origin must be {ROUTE_ORIGIN_VPN}")
@@ -903,7 +911,9 @@ def parse_clients(items: list[Any]) -> tuple[Client, ...]:
                     raise TunnelBoardError(f"{route_label}.alias is supported only for IP routes")
                 value = normalized_domain_pattern(route_value, f"{route_label}.value")
                 parsed_domains.append(value)
-                configured_routes.append(ConfiguredRoute("domain", value))
+                configured_routes.append(
+                    ConfiguredRoute("domain", value, None, origin_value)
+                )
                 continue
             if route_type == "ip":
                 try:

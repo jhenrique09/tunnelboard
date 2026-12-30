@@ -960,7 +960,7 @@ class DesktopBridge:
             return ()
         if not isinstance(value, list) or len(value) > 1024:
             raise TunnelBoardError(f"{label} is invalid")
-        return tuple(self._string(item, label, 43) for item in value)
+        return tuple(self._string(item, label, 255) for item in value)
 
     @staticmethod
     def _fingerprint(value: object) -> str:
@@ -1018,7 +1018,7 @@ class DesktopBridge:
             raise TunnelBoardError("route origin is invalid")
         return self.application.route_origin_set(
             self._string(payload.get("client"), "client", 63),
-            self._string(payload.get("value"), "value", 43),
+            self._string(payload.get("value"), "value", 255),
             origin,
             self._string(payload.get("expected_revision"), "expected_revision", 128),
         )

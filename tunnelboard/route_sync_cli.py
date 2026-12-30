@@ -138,15 +138,15 @@ def add_parsers(subparsers, cli_text) -> None:
     offered.add_argument("--check", action="store_true")
     sync = commands.add_parser("sync", help=cli_text("cli.routes_sync_help"))
     sync.add_argument("client")
-    sync.add_argument("--add", action="append", metavar="CIDR")
-    sync.add_argument("--remove", action="append", metavar="CIDR")
+    sync.add_argument("--add", action="append", metavar="ROUTE")
+    sync.add_argument("--remove", action="append", metavar="ROUTE")
     keep = commands.add_parser("keep", help=cli_text("cli.routes_keep_help"))
     keep.add_argument("client", nargs="?")
-    keep.add_argument("cidr", nargs="?")
+    keep.add_argument("cidr", nargs="?", metavar="ROUTE")
     keep.add_argument("--all", action="store_true", dest="all_routes")
     manage = commands.add_parser("manage", help=cli_text("cli.routes_manage_help"))
     manage.add_argument("client")
-    manage.add_argument("cidr")
+    manage.add_argument("cidr", metavar="ROUTE")
 
 
 def run(settings: Settings, options) -> None:

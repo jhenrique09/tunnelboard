@@ -24,6 +24,9 @@ from .errors import RouteSyncRejectedError, RouteSyncStaleError, TunnelBoardErro
 
 
 Network = ipaddress.IPv4Network | ipaddress.IPv6Network
+# What an offer can become a route for: a network, or the names under a DNS suffix,
+# written as the wildcard domain route it is saved as ("*.corp.example.com").
+Target = Network | str
 
 # Shared with the driver contract; repeated here so the host never depends on a
 # driver package being importable to bound what it accepts.
@@ -31,6 +34,8 @@ MAX_OFFERED_NETWORKS = 512
 MAX_POOL_NETWORKS = 2
 MAX_INFRASTRUCTURE_NETWORKS = 64
 MAX_CIDR_LENGTH = 43
+MAX_OFFERED_DOMAINS = 64
+MAX_TARGET_LENGTH = 255
 
 OFFER_STATES = frozenset({"settling", "ready", "unavailable"})
 SYNC_MODES = ("off", "notify", "sync_automatically")
@@ -77,15 +82,45 @@ def sorted_networks(networks: Iterable[Network]) -> tuple[Network, ...]:
     return tuple(sorted(set(networks), key=network_sort_key))
 
 
+def parse_target(value: str) -> Target:
+    """One saved or requested target; raises ValueError when it is neither kind."""
+    text = value.strip()
+    if not text.startswith("*."):
+        return ipaddress.ip_network(text, strict=True)
+    from tunnelboard_tunnel_contract import normalize_offered_domain
+
+    domain = normalize_offered_domain(text)
+    if domain is None:
+        raise ValueError("the wildcard domain is not valid")
+    return f"*.{domain}"
+
+
+def target_sort_key(target: Target) -> tuple[int, str, tuple[int, int, int]]:
+    """Domains first, by name, then networks in their canonical order."""
+    if isinstance(target, str):
+        return (0, target, (0, 0, 0))
+    return (1, "", network_sort_key(target))
+
+
+def _suffix_contains(outer: str, inner: str) -> bool:
+    """Whether every name `inner` matches is also matched by the wildcard `outer`."""
+    return inner == outer or inner.removeprefix("*").endswith(outer.removeprefix("*"))
+
+
 def offer_fingerprint(
-    offered: Iterable[Network], pool: Iterable[Network], full_tunnel: bool
+    offered: Iterable[Network],
+    pool: Iterable[Network],
+    full_tunnel: bool,
+    domains: Iterable[str] = (),
 ) -> str:
     """The canonical fingerprint shared with the driver agent."""
-    document = {
+    document: dict[str, object] = {
         "full_tunnel": bool(full_tunnel),
         "offered": [str(item) for item in sorted_networks(offered)],
         "pool": [str(item) for item in sorted_networks(pool)],
     }
+    if names := sorted(set(domains)):
+        document["domains"] = names
     encoded = json.dumps(document, separators=(",", ":"), sort_keys=True)
     return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
 
@@ -149,6 +184,7 @@ class OfferSnapshot:
     covered: tuple[Network, ...] = ()
     pool: tuple[Network, ...] = ()
     infrastructure: tuple[Network, ...] = ()
+    domains: tuple[str, ...] = ()
 
     @property
     def offered(self) -> tuple[Network, ...]:
@@ -168,7 +204,13 @@ class OfferSnapshot:
             "covered": [str(item) for item in self.covered],
             "pool": [str(item) for item in self.pool],
             "infrastructure": [str(item) for item in self.infrastructure],
+            "domains": list(self.domains),
         }
+
+    @property
+    def targets(self) -> tuple[Target, ...]:
+        """Everything the operator reviews: suffixes as routes, then networks."""
+        return (*(f"*.{domain}" for domain in self.domains), *self.offered)
 
     @classmethod
     def from_storage(cls, document: Mapping[str, Any]) -> "OfferSnapshot":
@@ -184,6 +226,7 @@ class OfferSnapshot:
                 "covered": document.get("covered", []),
                 "pool": document.get("pool", []),
                 "infrastructure": document.get("infrastructure", []),
+                "domains": document.get("domains", []),
             },
             verify_fingerprint=False,
         )
@@ -201,6 +244,17 @@ def _network_list(value: object, label: str, limit: int) -> list[Network]:
         except ValueError as error:
             raise TunnelBoardError(f"the offered routes {label} list is invalid") from error
     return result
+
+
+def _domain_list(value: object) -> tuple[str, ...]:
+    from tunnelboard_tunnel_contract import normalize_offered_domain
+
+    if not isinstance(value, list) or len(value) > MAX_OFFERED_DOMAINS:
+        raise TunnelBoardError("the offered routes domain list is invalid")
+    for item in value:
+        if not isinstance(item, str) or normalize_offered_domain(item) != item:
+            raise TunnelBoardError("the offered routes domain list is invalid")
+    return tuple(sorted(set(value)))
 
 
 def validate_routes_document(
@@ -227,7 +281,7 @@ def validate_routes_document(
         "contract_version", "state", "sha256", "full_tunnel", "truncated", "count",
         "networks", "covered", "pool", "infrastructure",
     }
-    if set(document) != expected:
+    if set(document) - {"domains"} != expected:
         raise TunnelBoardError("the offered routes document has unexpected fields")
     if document.get("contract_version") != "1":
         raise TunnelBoardError("the offered routes document version is unsupported")
@@ -250,6 +304,7 @@ def validate_routes_document(
     infrastructure = _network_list(
         document.get("infrastructure"), "infrastructure", MAX_INFRASTRUCTURE_NETWORKS
     )
+    domains = _domain_list(document.get("domains", []))
     filtered = [
         network
         for network in (*networks, *covered)
@@ -258,7 +313,9 @@ def validate_routes_document(
     if any(_is_half_default(item) or item.prefixlen == 0 for item in (*networks, *covered)):
         full_tunnel = True
     if verify_fingerprint and sha is not None and not truncated:
-        computed = offer_fingerprint((*networks, *covered), pool, document["full_tunnel"])
+        computed = offer_fingerprint(
+            (*networks, *covered), pool, document["full_tunnel"], domains
+        )
         if computed != sha:
             raise TunnelBoardError("the offered routes fingerprint does not match its list")
     top, contained = collapse_contained(filtered)
@@ -271,6 +328,7 @@ def validate_routes_document(
         covered=contained,
         pool=sorted_networks(pool),
         infrastructure=sorted_networks(infrastructure),
+        domains=domains,
     )
 
 
@@ -318,6 +376,7 @@ class SyncRow:
     def to_dict(self) -> dict[str, object]:
         return {
             "network": self.network,
+            "kind": "domain" if self.network.startswith("*.") else "network",
             "type": self.type,
             "selected": self.selected,
             "conflict": (
@@ -369,13 +428,99 @@ def _route_network(route) -> Network | None:
     return ipaddress.ip_network(route.value)
 
 
+def _classify_domains(
+    offer: OfferSnapshot,
+    client: Client,
+    others: Sequence[Client],
+    ignored: set[Target],
+    declined: set[Target],
+) -> list[SyncRow]:
+    """Classify the DNS suffixes of an offer, by the same rules as its networks."""
+    from .core import client_routing_domains, domain_patterns_overlap
+
+    offered = [f"*.{domain}" for domain in offer.domains]
+    top = [
+        item
+        for item in offered
+        if not any(other != item and _suffix_contains(other, item) for other in offered)
+    ]
+    saved = [route for route in client.routes if route.type == "domain"]
+    vpn = [route.value for route in saved if route.origin == ROUTE_ORIGIN_VPN]
+    manual = [
+        route.value
+        for route in saved
+        if route.origin != ROUTE_ORIGIN_VPN and route.value.startswith("*.")
+    ]
+
+    def conflict(item: str) -> tuple[str, str] | None:
+        for other in others:
+            names = [alias.name for alias in other.aliases]
+            if other.name != client.name:
+                names += client_routing_domains(other)
+            # A local alias of this same connection also claims its name.
+            for existing in names:
+                if domain_patterns_overlap(item, existing):
+                    return other.name, existing
+        return None
+
+    rows: list[SyncRow] = []
+    for item in top:
+        if item in ignored:
+            rows.append(SyncRow(item, ROW_IGNORED, False))
+            continue
+        cover = next((existing for existing in vpn if _suffix_contains(existing, item)), None)
+        if cover is not None:
+            rows.append(
+                SyncRow(
+                    item, ROW_VPN_CURRENT, False, covered_by=None if cover == item else cover
+                )
+            )
+            continue
+        cover = next(
+            (existing for existing in manual if _suffix_contains(existing, item)), None
+        )
+        if cover is not None:
+            rows.append(
+                SyncRow(
+                    item,
+                    ROW_COVERED_BY_MANUAL,
+                    False,
+                    manageable=cover == item,
+                    covered_by=cover,
+                )
+            )
+            continue
+        found = conflict(item)
+        is_declined = item in declined
+        rows.append(
+            SyncRow(
+                item,
+                ROW_NEW_CONFLICT if found else ROW_NEW,
+                not found and not is_declined,
+                conflict_owner=found[0] if found else None,
+                conflict_existing=found[1] if found else None,
+                declined=is_declined,
+            )
+        )
+    # As with networks, an offer that is empty altogether proves no withdrawal.
+    vanished = not offer.full_tunnel and not offer.networks and not offered
+    for existing in vpn:
+        if existing in top:
+            continue
+        if vanished or any(_suffix_contains(item, existing) for item in top):
+            rows.append(SyncRow(existing, ROW_VPN_CURRENT, False))
+        else:
+            rows.append(SyncRow(existing, ROW_WITHDRAWN, True))
+    return rows
+
+
 def classify(
     offer: OfferSnapshot,
     client: Client,
     others: Sequence[Client],
     *,
-    ignored: Iterable[Network] = (),
-    declined: Iterable[Network] = (),
+    ignored: Iterable[Target] = (),
+    declined: Iterable[Target] = (),
     host_networks: Iterable[Network] = (),
 ) -> Classification:
     """Classify one connection's offer against its saved routes.
@@ -399,7 +544,7 @@ def classify(
     rows: list[SyncRow] = []
     top, _covered = collapse_contained(offer.offered)
     full_tunnel = offer.full_tunnel
-    empty_offer = not full_tunnel and not top
+    empty_offer = not full_tunnel and not top and not offer.domains
 
     def conflict(network: Network) -> tuple[str, str] | None:
         for other in others:
@@ -477,7 +622,7 @@ def classify(
         inside = any(
             other.version == network.version and network.subnet_of(other) for other in top
         )
-        if inside or full_tunnel or empty_offer or offer.truncated:
+        if inside or full_tunnel or not top or offer.truncated:
             # A full tunnel still reaches every network, and an offer that empties at
             # once is far more likely a suspended client than a withdrawal. A
             # truncated offer is incomplete, so absence from it proves nothing.
@@ -492,14 +637,16 @@ def classify(
         ):
             continue
         rows.append(SyncRow(str(network), ROW_MANUAL_UNOFFERED, False))
+    domain_rows = _classify_domains(offer, client, others, ignored_set, declined_set)
+    rows.extend(domain_rows)
     order = {kind: offset for offset, kind in enumerate(ROW_TYPES)}
-    rows.sort(key=lambda row: (order[row.type], network_sort_key(ipaddress.ip_network(row.network))))
+    rows.sort(key=lambda row: (order[row.type], target_sort_key(parse_target(row.network))))
     return Classification(
         rows=tuple(rows),
         full_tunnel=full_tunnel,
         empty_offer=empty_offer,
         manual_count=manual_count,
-        vpn_count=len(vpn_routes),
+        vpn_count=sum(route.origin == ROUTE_ORIGIN_VPN for route in client.routes),
     )
 
 
@@ -515,7 +662,10 @@ def aggregate_status(
         return STATUS_SETTLING if current_state == "settling" else STATUS_UNAVAILABLE
     if current_state == "settling":
         return STATUS_SETTLING
-    if offer.full_tunnel:
+    if offer.full_tunnel and not (
+        classification.of(ROW_WITHDRAWN) or classification.actionable_new
+    ):
+        # A full tunnel names no networks, but it may still name DNS suffixes.
         return STATUS_FULL_TUNNEL
     if not has_baseline and not has_network_routes and classification.actionable_new:
         return STATUS_FIRST_SYNC
@@ -563,13 +713,15 @@ def assert_manual_unchanged(before: Sequence[object], after: Sequence[object]) -
         )
 
 
-def _entry_network(entry: object) -> Network | None:
-    """The normalized network of a stored network or IP route, whatever its spelling."""
-    if not isinstance(entry, dict) or entry.get("type") not in {"network", "ip"}:
+def _entry_target(entry: object) -> Target | None:
+    """The normalized target of a stored route, whatever its spelling."""
+    if not isinstance(entry, dict) or entry.get("type") not in {"network", "ip", "domain"}:
         return None
     value = entry.get("value")
     if not isinstance(value, str):
         return None
+    if entry["type"] == "domain":
+        return value.strip().lower().rstrip(".")
     try:
         return ipaddress.ip_network(value.strip(), strict=False)
     except ValueError:
@@ -579,15 +731,15 @@ def _entry_network(entry: object) -> Network | None:
 def apply_sync_to_routes(
     routes: list[object],
     *,
-    add: Sequence[Network],
-    remove: Sequence[Network],
+    add: Sequence[Target],
+    remove: Sequence[Target],
 ) -> list[object]:
     """VPN routes after = before + add − remove; manual routes unchanged, in order."""
     remove_set = set(remove)
     result: list[object] = []
     removed = 0
     for entry in routes:
-        network = _entry_network(entry)
+        network = _entry_target(entry)
         if network is not None and network in remove_set and is_vpn_entry(entry):
             removed += 1
             continue
@@ -595,34 +747,36 @@ def apply_sync_to_routes(
     remaining = {
         network
         for entry in result
-        if is_vpn_entry(entry) and (network := _entry_network(entry)) is not None
+        if is_vpn_entry(entry) and (network := _entry_target(entry)) is not None
     }
     if removed < len(remove_set) or remaining & remove_set:
         raise RouteSyncRejectedError(
             "only routes from the VPN can be removed by synchronization"
         )
     present = {
-        str(network) for entry in result if (network := _entry_network(entry)) is not None
+        str(network) for entry in result if (network := _entry_target(entry)) is not None
     }
     for network in add:
         text = str(network)
         if text in present:
             raise RouteSyncRejectedError("synchronization cannot add a route that already exists")
-        result.append({"type": "network", "value": text, "origin": ROUTE_ORIGIN_VPN})
+        kind = "domain" if isinstance(network, str) else "network"
+        result.append({"type": kind, "value": text, "origin": ROUTE_ORIGIN_VPN})
         present.add(text)
     assert_manual_unchanged(routes, result)
     return result
 
 
-def set_route_origin(routes: list[object], network: Network, origin: str | None) -> list[object]:
-    """Change only the origin of one exact network route; nothing else moves."""
+def set_route_origin(routes: list[object], network: Target, origin: str | None) -> list[object]:
+    """Change only the origin of one exact route; nothing else moves."""
+    kind = "domain" if isinstance(network, str) else "network"
     result: list[object] = []
     found = False
     for entry in routes:
         if (
             isinstance(entry, dict)
-            and entry.get("type") == "network"
-            and _entry_network(entry) == network
+            and entry.get("type") == kind
+            and _entry_target(entry) == network
         ):
             found = True
             updated = dict(entry)
@@ -639,7 +793,7 @@ def set_route_origin(routes: list[object], network: Network, origin: str | None)
         result.append(entry)
     if not found:
         # No network value: this message can reach the desktop log.
-        raise RouteSyncRejectedError("the route is not a network route of this connection")
+        raise RouteSyncRejectedError("the route is not a route of this connection")
     return result
 
 
@@ -711,16 +865,16 @@ class SyncRecord:
         except TunnelBoardError:
             return None
 
-    def declined_networks(self, sha256: str | None) -> tuple[Network, ...]:
+    def declined_networks(self, sha256: str | None) -> tuple[Target, ...]:
         if sha256 is None or sha256 != self.declined_sha256:
             return ()
-        return tuple(ipaddress.ip_network(item) for item in self.declined)
+        return tuple(parse_target(item) for item in self.declined)
 
     def declined_networks_text(self, sha256: str | None) -> list[str]:
         return list(self.declined) if sha256 is not None and sha256 == self.declined_sha256 else []
 
-    def ignored_networks(self) -> tuple[Network, ...]:
-        return tuple(ipaddress.ip_network(item) for item in self.ignored)
+    def ignored_networks(self) -> tuple[Target, ...]:
+        return tuple(parse_target(item) for item in self.ignored)
 
 
 # ------------------------------------------------------------------ persistence

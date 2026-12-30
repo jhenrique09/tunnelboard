@@ -9,7 +9,6 @@ routing history and restore cover it. Nothing here activates routing.
 
 from __future__ import annotations
 
-import ipaddress
 import threading
 import time
 from dataclasses import dataclass
@@ -30,6 +29,7 @@ from .route_sync import (
     EVENT_ORIGIN_CHANGED,
     EVENT_REVIEWED,
     EVENT_UNAVAILABLE_IMAGE,
+    MAX_TARGET_LENGTH,
     ROW_COVERED_BY_MANUAL,
     ROW_NEW,
     ROW_NEW_CONFLICT,
@@ -43,11 +43,13 @@ from .route_sync import (
     RouteSyncStaleError,
     RouteSyncStore,
     SyncRecord,
+    Target,
     _routes_of,
     aggregate_status,
     apply_sync_to_routes,
     classify,
     clear_origins,
+    parse_target,
     set_route_origin,
     validate_observation_summary,
     validate_routes_document,
@@ -95,17 +97,17 @@ def _invalid(detail: str) -> TunnelBoardError:
     return TunnelBoardError(detail, operator_message=Message("error.validation", {}))
 
 
-def _network(value: object, label: str) -> Network:
-    if not isinstance(value, str) or not value or len(value) > 43:
-        raise _invalid(f"{label} must be a network")
+def _network(value: object, label: str) -> Target:
+    if not isinstance(value, str) or not value or len(value) > MAX_TARGET_LENGTH:
+        raise _invalid(f"{label} must be a network or a wildcard domain")
     try:
-        return ipaddress.ip_network(value.strip(), strict=True)
+        return parse_target(value)
     except ValueError as error:
         # The parser's message repeats the value, and this can reach the desktop log.
-        raise _invalid(f"{label} must be a network") from error
+        raise _invalid(f"{label} must be a network or a wildcard domain") from error
 
 
-def _networks(values: Iterable[object], label: str) -> tuple[Network, ...]:
+def _networks(values: Iterable[object], label: str) -> tuple[Target, ...]:
     items = tuple(values)
     if len(items) > 1024:
         raise _invalid(f"{label} has too many networks")
@@ -220,6 +222,7 @@ class RouteSyncService:
             "empty_offer": bool(classification and classification.empty_offer),
             "truncated": bool(offer and offer.truncated),
             "offer_count": offer.count if offer else 0,
+            "domain_count": len(offer.domains) if offer else 0,
             "new_count": len(classification.actionable_new) if classification else 0,
             "withdrawn_count": counts.get(ROW_WITHDRAWN, 0),
             "counts": counts,
@@ -364,7 +367,7 @@ class RouteSyncService:
 
             def advance(stored: SyncRecord) -> None:
                 stored.baseline_sha256 = offer.sha256
-                stored.baseline_networks = [str(item) for item in offer.offered]
+                stored.baseline_networks = [str(item) for item in offer.targets]
                 stored.reviewed_at = _iso(self.clock())
                 stored.declined_sha256 = offer.sha256
                 stored.declined = declined
@@ -413,7 +416,7 @@ class RouteSyncService:
 
             def advance(stored: SyncRecord) -> None:
                 stored.baseline_sha256 = offer.sha256
-                stored.baseline_networks = [str(item) for item in offer.offered]
+                stored.baseline_networks = [str(item) for item in offer.targets]
                 stored.reviewed_at = _iso(self.clock())
                 stored.declined_sha256 = offer.sha256
                 stored.declined = sorted(
@@ -443,22 +446,22 @@ class RouteSyncService:
             if origin == ROUTE_ORIGIN_VPN:
                 record = self.store.get(name)
                 offer = record.offer_snapshot()
-                if offer is None or network not in offer.networks:
+                if offer is None or network not in offer.targets:
                     raise RouteSyncRejectedError(
-                        "the VPN does not offer exactly this network"
+                        "the VPN does not offer exactly this route"
                     )
                 exact = next(
                     (
                         route
                         for route in client.routes
-                        if route.type == "network"
-                        and ipaddress.ip_network(route.value, strict=False) == network
+                        if route.type in {"network", "domain"}
+                        and route.value == str(network)
                     ),
                     None,
                 )
                 if exact is None:
                     raise RouteSyncRejectedError(
-                        "only a network route of this connection can be managed by the VPN"
+                        "only a route of this connection can be managed by the VPN"
                     )
             routes = _routes_of(document, name)
             routes[:] = set_route_origin(
@@ -701,7 +704,7 @@ class RouteSyncService:
             if record.changing:
                 self.store.update(name, lambda stored: setattr(stored, "changing", False))
             return None
-        if record.mode == "off" or expected_reconnection or offer.full_tunnel:
+        if record.mode == "off" or expected_reconnection:
             return None
         new = len(classification.actionable_new)
         withdrawn = len(classification.of(ROW_WITHDRAWN))
@@ -745,8 +748,6 @@ class RouteSyncService:
         classification: Classification,
         now: float,
     ) -> RouteSyncNotification | None:
-        if offer.full_tunnel:
-            return None
         add = [
             row.network
             for row in classification.of(ROW_NEW)

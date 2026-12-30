@@ -197,7 +197,7 @@ class RouteSyncRestoreIgnoredRequest(BaseModel):
 class RouteOriginRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    value: str = Field(min_length=1, max_length=43)
+    value: str = Field(min_length=1, max_length=255)
     origin: Literal["manual", "vpn"]
     expected_revision: str = Field(min_length=1, max_length=128)
 
