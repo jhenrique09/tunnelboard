@@ -518,10 +518,11 @@
 {#if challenge}
   <AuthChallengeDialog
     {challenge}
+    {name}
     {client}
-    onclose={() => {
-      hiddenChallenge = challenge?.id ?? null;
-      challenge = null;
+    onclose={(answered) => {
+      hiddenChallenge = answered.id;
+      if (challenge?.id === answered.id) challenge = null;
     }}
   />
 {/if}

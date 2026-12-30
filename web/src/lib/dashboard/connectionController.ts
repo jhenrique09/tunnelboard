@@ -46,8 +46,7 @@ export class ConnectionController implements ConnectionActions {
   }
 
   signIn(vpn: VpnSummary) {
-    this.dashboard.hiddenChallenge = null;
-    this.dashboard.presentChallenge(vpn.challenge);
+    if (vpn.challenge) this.dashboard.revealChallenge(vpn.challenge);
   }
 
   routes(vpn: VpnSummary) {
@@ -276,7 +275,7 @@ export class ConnectionController implements ConnectionActions {
       const pending = pendingOperatorSignIn(vpn);
       if (pending) {
         await this.client.cancelAuth(vpn.id, pending.id);
-        if (this.dashboard.visibleChallenge?.id === pending.id) this.dashboard.presentChallenge(null);
+        if (this.dashboard.visibleChallenge?.id === pending.id) this.dashboard.dismissChallenge(vpn.id);
       } else {
         let operation = await this.client.lifecycle(vpn.id, 'stop');
         while (operation.status !== 'succeeded' && operation.status !== 'failed') {

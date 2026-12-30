@@ -249,17 +249,9 @@
   {#key dashboard.challenge.id}
     <AuthChallengeDialog
       challenge={dashboard.challenge}
+      name={dashboard.connectionName(dashboard.challenge.client)}
       {client}
-      onclose={(cancelled) => {
-        if (cancelled && dashboard.vpnOperations[dashboard.challenge?.client ?? '']) {
-          dashboard.interruptedVpnOperations = {
-            ...dashboard.interruptedVpnOperations,
-            [dashboard.challenge?.client ?? '']: true
-          };
-        }
-        dashboard.hiddenChallenge = dashboard.challenge?.id ?? null;
-        dashboard.challenge = null;
-      }}
+      onclose={(answered, cancelled) => dashboard.closeChallenge(answered, cancelled)}
     />
   {/key}
 {/if}
@@ -268,17 +260,9 @@
   {#key dashboard.certificateChallenge.id}
     <GatewayCertificateDialog
       challenge={dashboard.certificateChallenge}
+      name={dashboard.connectionName(dashboard.certificateChallenge.client)}
       {client}
-      onclose={(cancelled) => {
-        if (cancelled && dashboard.vpnOperations[dashboard.certificateChallenge?.client ?? '']) {
-          dashboard.interruptedVpnOperations = {
-            ...dashboard.interruptedVpnOperations,
-            [dashboard.certificateChallenge?.client ?? '']: true
-          };
-        }
-        dashboard.hiddenChallenge = dashboard.certificateChallenge?.id ?? null;
-        dashboard.certificateChallenge = null;
-      }}
+      onclose={(answered, cancelled) => dashboard.closeChallenge(answered, cancelled)}
     />
   {/key}
 {/if}

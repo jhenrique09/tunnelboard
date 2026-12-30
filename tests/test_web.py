@@ -367,7 +367,7 @@ class IntegratedWebServerTestCase(unittest.TestCase):
             encoding="utf-8"
         )
 
-        self.assertIn("t('certificate_title')", dialog)
+        self.assertIn("t('certificate_title', { name })", dialog)
         self.assertIn("t('certificate_trust')", dialog)
         self.assertIn("t('certificate_time_remaining'", dialog)
         self.assertNotIn("The current SAML session remains paused", dialog)

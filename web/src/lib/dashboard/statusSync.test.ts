@@ -165,6 +165,72 @@ describe('dashboard operation progress polling', () => {
     expect(client.vpnSnapshot).toHaveBeenCalledTimes(1);
   });
 
+  it('keeps the sign-in on screen until it is closed, then offers the one that waits', async () => {
+    const state = new DashboardState();
+    const first = { id: 'challenge-a', client: 'customer-a' } as AuthChallenge;
+    const second = { id: 'challenge-b', client: 'customer-b' } as AuthChallenge;
+    const records: Record<string, OperationRecord> = {
+      'operation-a': operation({ id: 'operation-a', challenge: first }),
+      'operation-b': operation({ id: 'operation-b', challenge: second })
+    };
+    const client = fakeClient({ operation: vi.fn(async (id: string) => records[id]) });
+    const sleeps: Array<() => void> = [];
+    const status = new StatusSync(state, client, {
+      sleep: () => new Promise<void>((resolve) => { sleeps.push(resolve); })
+    });
+    const pollBoth = async () => {
+      for (const resume of sleeps.splice(0)) resume();
+      await vi.waitFor(() => expect(sleeps).toHaveLength(2));
+    };
+
+    const running = [
+      status.waitForVpnOperation('customer-a', records['operation-a'], 'First failed'),
+      status.waitForVpnOperation('customer-b', records['operation-b'], 'Second failed')
+    ];
+    await vi.waitFor(() => expect(sleeps).toHaveLength(2));
+    expect(state.challenge?.id).toBe('challenge-a');
+    await pollBoth();
+    expect(state.challenge?.id).toBe('challenge-a');
+
+    // Answered, but its record still carries the request: it must not come back.
+    state.closeChallenge(first, false);
+    await pollBoth();
+    expect(state.challenge?.id).toBe('challenge-b');
+    state.closeChallenge(second, true);
+    await pollBoth();
+    expect(state.challenge).toBeNull();
+    expect(state.interruptedVpnOperations).toEqual({ 'customer-b': true });
+
+    for (const id of Object.keys(records)) {
+      records[id] = operation({ id, status: 'succeeded', updated_at: '2026-12-20T12:00:02Z' });
+    }
+    for (const resume of sleeps.splice(0)) resume();
+    await Promise.all(running);
+  });
+
+  it('leaves the sign-in of a connection alone while an unrelated operation runs', async () => {
+    const state = new DashboardState();
+    const challenge = { id: 'challenge-a', client: 'customer-a' } as AuthChallenge;
+    state.presentChallenge(challenge);
+    const client = fakeClient({
+      operation: vi.fn().mockResolvedValue(operation({ status: 'succeeded', updated_at: '2026-12-20T12:00:02Z' }))
+    });
+
+    await new StatusSync(state, client, { sleep: noSleep }).waitForOperation(operation());
+
+    expect(state.challenge?.id).toBe('challenge-a');
+  });
+
+  it('does not close another sign-in when a late answer arrives', () => {
+    const state = new DashboardState();
+    const late = { id: 'challenge-a', client: 'customer-a' } as AuthChallenge;
+    state.presentChallenge({ id: 'challenge-b', client: 'customer-b' } as AuthChallenge);
+
+    state.closeChallenge(late, false);
+
+    expect(state.challenge?.id).toBe('challenge-b');
+  });
+
   it('reports a failed operation under the given title and returns nothing', async () => {
     const state = new DashboardState();
     const client = fakeClient({

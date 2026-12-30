@@ -238,7 +238,7 @@ body .dialog.dialog footer, body .wizard.wizard footer { flex-wrap: wrap; backgr
 body .dialog.dialog > header > .icon-button { flex-shrink: 0; }
 body .dialog.dialog header { padding: 1.625rem 1.75rem 1.125rem; border-bottom: 0; }
 body .dialog.dialog header .eyebrow { display: none; }
-body .dialog.dialog header h2 { margin: 0; color: var(--ink); font-size: 1.5rem; line-height: 2rem; font-weight: 500; letter-spacing: -0.015em; }
+body .dialog.dialog header h2 { margin: 0; color: var(--ink); font-size: 1.5rem; line-height: 2rem; font-weight: 500; letter-spacing: -0.015em; overflow-wrap: anywhere; }
 body .dialog.dialog .body { padding: 1.25rem 1.75rem 1.5rem; }
 body .dialog.dialog footer { padding: 1rem 1.75rem; border-top: 1px solid var(--line); }
 body .dialog.dialog footer .button.secondary { border-color: transparent; background: transparent; }
