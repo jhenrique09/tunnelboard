@@ -72,6 +72,7 @@ export function httpRequest(
     case 'compose_logs': return { path: `/api/v1/vpns/${client}/logs?tail=${encodeURIComponent(String(payload.tail ?? 500))}` };
     case 'diagnostic': return { path: `/api/v1/vpns/${client}/diagnostics`, init: json('POST', { tool: payload.tool, target: payload.target }) };
     case 'destination_diagnostic': return { path: `/api/v1/vpns/${client}/destination-diagnostics`, init: json('POST', { destination: payload.destination, port: payload.port ?? null }) };
+    case 'lookup_name': return { path: '/api/v1/name-lookup', init: json('POST', { address: payload.address }) };
     case 'cancel_destination_diagnostic': return { path: `/api/v1/vpns/${client}/destination-diagnostics`, init: { method: 'DELETE' } };
     case 'preview_favorite_service': return { path: `/api/v1/vpns/${client}/services/preview`, init: json('POST', withoutClient(payload)) };
     case 'add_favorite_service': return { path: `/api/v1/vpns/${client}/services`, init: json('POST', withoutClient(payload)) };

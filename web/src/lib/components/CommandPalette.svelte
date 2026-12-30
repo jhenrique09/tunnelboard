@@ -9,12 +9,13 @@
   import type { VpnSummary } from '#lib/api/types.ts';
   import type { ConnectionActions } from '#lib/connectionActions.ts';
   import type { DashboardState } from '#lib/dashboard/dashboardState.svelte.ts';
+  import type { DialogState } from '#lib/dashboard/dialogState.svelte.ts';
   import { isPaletteShortcut, paletteSections, paletteStep, type PaletteEntry } from '#lib/commandPalette.ts';
   import { dialogFocus } from '#lib/dialogFocus.ts';
   import { t } from '#lib/i18n.ts';
   import { isApplePlatform } from '#lib/searchShortcut.ts';
 
-  let { dashboard, actions }: { dashboard: DashboardState; actions: ConnectionActions } = $props();
+  let { dashboard, dialogs, actions }: { dashboard: DashboardState; dialogs: DialogState; actions: ConnectionActions } = $props();
 
   const id = $props.id();
   const apple = typeof navigator !== 'undefined' && isApplePlatform(navigator.platform || navigator.userAgent);
@@ -38,7 +39,10 @@
                 dashboard.activeTab = 'connections';
                 dashboard.searchFocusRequested = true;
               }
-            }
+            },
+            ...(dashboard.vpns.length
+              ? [{ id: 'nav:name-lookup', label: t('name_lookup_title'), run: () => (dialogs.nameLookupOpen = true) }]
+              : [])
           ],
           navigationLabel: t('palette_navigation'),
           detailsLabel: t('palette_show_details'),

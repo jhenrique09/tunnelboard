@@ -21,7 +21,7 @@ const vpnSecond: RouteValue = { kind: 'network', value: '10.40.0.0/24', origin: 
 
 function row(overrides: Partial<RouteSyncRow>): RouteSyncRow {
   return {
-    network: '10.0.0.0/8', type: 'new', selected: true, conflict: null, host_overlap: null,
+    network: '10.0.0.0/8', kind: 'network', type: 'new', selected: true, conflict: null, host_overlap: null,
     declined: false, manageable: false, covered_by: null, ...overrides
   };
 }

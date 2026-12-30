@@ -34,14 +34,14 @@ function summary(overrides: Partial<RouteSyncSummary> = {}): RouteSyncSummary {
   return {
     status: 'changes_available', severity: 'info', mode: 'notify', live: true, image_supported: true,
     checked_at: '2026-12-20T12:00:00Z', reviewed_at: null, changing: false, full_tunnel: false,
-    empty_offer: false, truncated: false, offer_count: 4, new_count: 2, withdrawn_count: 0,
+    empty_offer: false, truncated: false, offer_count: 4, domain_count: 0, new_count: 2, withdrawn_count: 0,
     counts: {}, connected_to_ready_seconds: 4, largest_offer: 4, ...overrides
   };
 }
 
 function row(network: string, type: RouteSyncRow['type'], overrides: Partial<RouteSyncRow> = {}): RouteSyncRow {
   return {
-    network, type, selected: type === 'new' || type === 'withdrawn', conflict: null, host_overlap: null,
+    network, kind: network.startsWith('*.') ? 'domain' : 'network', type, selected: type === 'new' || type === 'withdrawn', conflict: null, host_overlap: null,
     declined: false, manageable: false, covered_by: null, ...overrides
   };
 }
@@ -345,12 +345,41 @@ describe('saving and transferring', () => {
       setRouteOrigin: vi.fn(async () => { calls.push('origin'); return { expected_revision: 'r3' }; })
     };
 
-    const result = await transferConflictToVpn(client as never, 'customer-a', '10.20.0.0/16');
+    const result = await transferConflictToVpn(client as never, 'customer-a', row('10.20.0.0/16', 'new_conflict'));
 
     expect(calls).toEqual(['add', 'review', 'origin']);
     expect(client.addRoute).toHaveBeenCalledWith('customer-a', { kind: 'network', value: '10.20.0.0/16', transfer: true });
     expect(client.setRouteOrigin).toHaveBeenCalledWith('customer-a', '10.20.0.0/16', 'vpn', 'r2');
     expect(result).toEqual({ expected_revision: 'r3' });
+
+    await transferConflictToVpn(client as never, 'customer-a', row('*.corp.example.com', 'new_conflict'));
+    expect(client.addRoute).toHaveBeenLastCalledWith('customer-a', { kind: 'domain', value: '*.corp.example.com', transfer: true });
+  });
+});
+
+describe('domains the VPN resolves', () => {
+  const offered = [row('10.20.0.0/16', 'new'), row('*.corp.example.com', 'new'), row('*.lab.example.com', 'new_conflict', { selected: false })];
+
+  it('are listed apart from networks and saved with them', () => {
+    const current = review(offered);
+    const sections = reviewSections(current);
+    expect(sections.added.map((item) => item.network)).toEqual(['10.20.0.0/16']);
+    expect(sections.domains.map((item) => item.network)).toEqual(['*.corp.example.com', '*.lab.example.com']);
+    expect(savePayload(current, defaultChoices(current.rows))?.add).toEqual(['10.20.0.0/16', '*.corp.example.com']);
+  });
+
+  it('can be handed to the VPN when the operator added exactly that domain', () => {
+    const manual = { kind: 'domain' as const, value: '*.corp.example.com' };
+    const [entry] = reviewSections(review(
+      [row('*.corp.example.com', 'covered_by_manual', { manageable: true, covered_by: '*.corp.example.com' })],
+      { manual_routes: [manual] }
+    )).manual;
+    expect(entry).toMatchObject({ offered: true, manageable: '*.corp.example.com' });
+  });
+
+  it('are still reviewed when the VPN is a full tunnel without networks', () => {
+    expect(offerStage(summary({ status: 'first_sync', full_tunnel: true, domain_count: 1 }))).toBe('review');
+    expect(offerStage(summary({ status: 'full_tunnel', full_tunnel: true, domain_count: 1 }))).toBe('review');
   });
 });
 

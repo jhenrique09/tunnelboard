@@ -219,7 +219,7 @@
   function transfer(row: RouteSyncRow) {
     transferRow = null;
     return run(async () => {
-      const next = await transferConflictToVpn(client, connection, row.network);
+      const next = await transferConflictToVpn(client, connection, row);
       if (!active) return;
       accept(next, true);
       await onsaved?.();
@@ -347,11 +347,12 @@
       <p class="state">{t('route_sync_unavailable')}</p>
     {:else if stage === 'full_tunnel' || stage === 'empty'}
       <p class="state">{stage === 'full_tunnel' ? t('route_sync_full_tunnel') : t('route_sync_empty')}</p>
-    {:else if sections.withdrawn.length === 0 && sections.added.length === 0}
+    {:else if sections.withdrawn.length === 0 && sections.added.length === 0 && sections.domains.length === 0}
       <p class="state">{t('route_sync_nothing_to_update')}</p>
     {/if}
 
     {#if stage === 'review'}
+      {#if review.summary.full_tunnel}<p class="state">{t('route_sync_full_tunnel_domains')}</p>{/if}
       {#if sections.withdrawn.length}
         <section class="impact warning" aria-labelledby="sync-withdrawn">
           <h3 id="sync-withdrawn">{t('route_sync_section_withdrawn')} <span>{sections.withdrawn.length}</span></h3>
@@ -363,6 +364,13 @@
         <section class="impact" aria-labelledby="sync-new">
           <h3 id="sync-new">{t('route_sync_section_new')} <span>{sections.added.length}</span></h3>
           <ul>{#each sections.added as item (item.network)}{@render row(item, 'new')}{/each}</ul>
+        </section>
+      {/if}
+      {#if sections.domains.length}
+        <section class="impact" aria-labelledby="sync-domains">
+          <h3 id="sync-domains">{t('route_sync_section_domains')} <span>{sections.domains.length}</span></h3>
+          <p class="help">{t('route_sync_domains_help')}</p>
+          <ul>{#each sections.domains as item (item.network)}{@render row(item, 'new')}{/each}</ul>
         </section>
       {/if}
       {#if sections.unchanged.length}

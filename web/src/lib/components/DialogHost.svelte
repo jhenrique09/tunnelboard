@@ -20,6 +20,7 @@
   import ConnectionWizard from './ConnectionWizard.svelte';
   import DiagnosticsDialog from './DiagnosticsDialog.svelte';
   import GatewayCertificateDialog from './GatewayCertificateDialog.svelte';
+  import NameLookupDialog from './NameLookupDialog.svelte';
   import RemoveVpnDialog from './RemoveVpnDialog.svelte';
   import RouteChangeReviewDialog from './RouteChangeReviewDialog.svelte';
   import RouteDialog from './RouteDialog.svelte';
@@ -90,6 +91,21 @@
       }}
     />
   {/key}
+{/if}
+
+{#if dialogs.nameLookupOpen}
+  <NameLookupDialog
+    {client}
+    vpns={dashboard.vpns}
+    pendingRoutes={dashboard.hasPendingRoutes}
+    canApply={dashboard.singBoxServiceReady && !dashboard.connectionActionsBusy}
+    onclose={() => (dialogs.nameLookupOpen = false)}
+    onsaved={handlers.routeSaved}
+    onapply={() => {
+      dialogs.nameLookupOpen = false;
+      handlers.applyPendingRoutes();
+    }}
+  />
 {/if}
 
 {#if dialogs.routingHistoryOpen}

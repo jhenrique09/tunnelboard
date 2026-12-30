@@ -260,6 +260,8 @@ export interface RouteSyncSummary {
   empty_offer: boolean;
   truncated: boolean;
   offer_count: number;
+  /** Domains the VPN resolves, offered beside its networks. */
+  domain_count: number;
   new_count: number;
   withdrawn_count: number;
   counts: RouteSyncCounts;
@@ -268,7 +270,9 @@ export interface RouteSyncSummary {
 }
 
 export interface RouteSyncRow {
+  /** A network, or a domain as `*.corp.example.com`. */
   network: string;
+  kind: 'network' | 'domain';
   type: RouteSyncRowType;
   /** The default selection the host proposes. */
   selected: boolean;
@@ -305,6 +309,25 @@ export interface RouteSyncReview {
   expected_revision: string | null;
   offer: RouteSyncOffer | null;
   ignored: string[];
+}
+
+export interface NameLookupMatch {
+  connection: string;
+  /** `unavailable`: the connection did not answer, which is not the same as "no". */
+  state: 'found' | 'unknown' | 'unavailable';
+  /** Automatic lookup already uses this answer; no route is needed. */
+  routed: boolean;
+}
+
+/** Which connections know a name; see `POST /api/v1/name-lookup`. */
+export interface NameLookup {
+  host: string;
+  /** The connection a saved domain route already sends the name to. */
+  owner: string | null;
+  resolves_here: boolean;
+  /** `*.corp.example.com`, or null when that would cover far too much. */
+  suffix: string | null;
+  results: NameLookupMatch[];
 }
 
 export interface RouteSyncSaveRequest {

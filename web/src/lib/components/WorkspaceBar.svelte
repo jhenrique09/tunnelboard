@@ -2,7 +2,7 @@
   // SPDX-FileCopyrightText: 2026 José Henrique
   // SPDX-License-Identifier: GPL-3.0-or-later
 
-  import { Download, Info, Plus, RefreshCw, Route as RouteIcon, Settings, Upload, Wrench } from '@lucide/svelte';
+  import { Download, Info, Plus, RefreshCw, Route as RouteIcon, Search, Settings, Upload, Wrench } from '@lucide/svelte';
   import type { DesktopWindowAction, DesktopWindowActionResult, SystemInfo } from '#lib/api/types.ts';
   import type { DashboardState } from '#lib/dashboard/dashboardState.svelte.ts';
   import type { DialogState } from '#lib/dashboard/dialogState.svelte.ts';
@@ -110,6 +110,7 @@
         title={!dashboard.singBoxServiceReady ? t('page_routing_must_run_reapply') : undefined}
         onclick={() => onapplyroutes(true)}
       ><span class="menu-label"><RefreshCw size={15} /> {t('page_reapply_action')}</span></button>
+      <button class="menu-item" role="menuitem" tabindex="-1" disabled={dashboard.vpns.length === 0} onclick={() => (dialogs.nameLookupOpen = true)}><span class="menu-label"><Search size={15} /> {t('name_lookup_title')}</span></button>
       <button class="menu-item" role="menuitem" tabindex="-1" onclick={() => (dialogs.routingHistoryOpen = true)}><span class="menu-label"><RouteIcon size={15} /> {t('route_history_title')}</span></button>
       <button class="menu-item" role="menuitem" tabindex="-1" onclick={() => (dashboard.activeTab = 'troubleshooting')}><span class="menu-label"><Wrench size={15} /> {t('page_routing_setup_action')}</span></button>
       <button class="menu-item" role="menuitem" tabindex="-1" aria-busy={loadingPreferences} onclick={onopensettings}><span class="menu-label"><Settings size={15} /> {t('settings_title')}</span></button>

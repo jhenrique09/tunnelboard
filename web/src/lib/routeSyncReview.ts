@@ -43,6 +43,8 @@ export interface ReviewSections {
   withdrawn: RouteSyncRow[];
   /** New networks, including those another connection already routes. */
   added: RouteSyncRow[];
+  /** New domains the VPN resolves, likewise. */
+  domains: RouteSyncRow[];
   /** VPN routes that are still offered; collapsed. */
   unchanged: RouteSyncRow[];
   /** Routes added by the operator; read-only, collapsed. */
@@ -140,7 +142,7 @@ export function reviewSections(review: RouteSyncReview): ReviewSections {
     return {
       route,
       offered: offeredRows.length > 0,
-      manageable: route.kind === 'network' && exact ? exact.network : null,
+      manageable: route.kind !== 'ip' && exact ? exact.network : null,
       unoffered: unoffered.has(key)
     };
   });
@@ -148,9 +150,11 @@ export function reviewSections(review: RouteSyncReview): ReviewSections {
     ...rows.filter((row) => row.type === 'ignored').map((row) => row.network),
     ...review.ignored
   ];
+  const offered = rows.filter((row) => row.type === 'new' || row.type === 'new_conflict');
   return {
     withdrawn: rows.filter((row) => row.type === 'withdrawn'),
-    added: rows.filter((row) => row.type === 'new' || row.type === 'new_conflict'),
+    added: offered.filter((row) => row.kind !== 'domain'),
+    domains: offered.filter((row) => row.kind === 'domain'),
     unchanged: rows.filter((row) => row.type === 'vpn_current'),
     manual,
     ignored: [...new Set(ignored)]
@@ -288,7 +292,8 @@ export function offerStage(
     if (waiting) return elapsedMs < OFFER_WAIT_LIMIT_MS ? 'waiting' : 'timed_out';
     return summary?.status === 'settling' ? 'settling' : 'unavailable';
   }
-  if (summary.full_tunnel || summary.status === 'full_tunnel') return 'full_tunnel';
+  // A full tunnel has no networks to list, but it may still name domains.
+  if ((summary.full_tunnel || summary.status === 'full_tunnel') && !summary.domain_count) return 'full_tunnel';
   if (summary.empty_offer) return 'empty';
   return 'review';
 }
@@ -367,16 +372,16 @@ export async function saveThenRefresh(
 }
 
 /**
- * Accept a conflicting network as a VPN route of this connection: the existing
+ * Accept a conflicting network or domain as a VPN route of this connection: the existing
  * transfer takes it from the other connection, then the origin change hands it
  * to the VPN, both through the revision-aware route mutations.
  */
 export async function transferConflictToVpn(
   client: Pick<TunnelBoardClient, 'addRoute' | 'routeSyncReview' | 'setRouteOrigin'>,
   connection: string,
-  network: string
+  { network, kind }: Pick<RouteSyncRow, 'network' | 'kind'>
 ): Promise<RouteSyncReview> {
-  await client.addRoute(connection, { kind: 'network', value: network, transfer: true });
+  await client.addRoute(connection, { kind, value: network, transfer: true });
   const reviewed = await client.routeSyncReview(connection);
   if (!reviewed.expected_revision) return reviewed;
   return client.setRouteOrigin(connection, network, 'vpn', reviewed.expected_revision);
