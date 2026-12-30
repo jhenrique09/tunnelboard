@@ -122,7 +122,7 @@ when something goes wrong.
    and forwards each selected destination to its connection. Domains are matched before
    networks, and an ambiguous overlap between connections is rejected.
 3. **Internal names resolve inside the tunnel.** Their DNS queries travel over TCP through
-   the same connection.
+   the same connection. A name that only one VPN knows is found without a route of its own.
 
 [Architecture](docs/ARCHITECTURE.md) has the full design.
 

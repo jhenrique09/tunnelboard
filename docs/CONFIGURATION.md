@@ -6,6 +6,7 @@ understand an exported archive, or to use the [command line](CLI.md).
 - [Data locations](#data-locations)
 - [`clients.json`](#clientsjson)
 - [Networks offered by the VPN](#networks-offered-by-the-vpn)
+- [Names only a VPN knows](#names-only-a-vpn-knows)
 - [Experimental transport endpoint exclusion](#experimental-transport-endpoint-exclusion)
 
 ## Data locations
@@ -68,10 +69,11 @@ The same marks a domain the VPN announced, which is always a wildcard:
 ```
 
 `origin` is accepted only on `network` routes and on wildcard `domain` routes, and only
-with the value `vpn`; a route without it was added by the operator. It never reaches the generated sing-box
-configuration, so a change that only affects `origin` needs no route activation.
-Editing a route in the route dialog makes it a route added by you. Every other route
-change, routing-history restore, export, and import keeps `origin` unchanged.
+with the value `vpn`; a route without it was added by the operator. It never reaches the
+generated sing-box configuration, so a change that only affects `origin` needs no route
+activation. Editing a route in the route dialog makes it a route added by you. Every
+other route change, routing-history restore, export, and import keeps `origin`
+unchanged.
 `clients.example.json` stays an empty template, so it has no route example.
 
 Use only neutral example identifiers in tracked artifacts. Real profiles and every
@@ -104,8 +106,57 @@ without activating them. Notifications, operation records, and route-update even
 contain counts only, never network values. A connection whose image predates this
 feature reports route updates as unavailable until its image is rebuilt.
 
+The offer also carries the DNS domains the gateway announces (`DOMAIN`,
+`DOMAIN-SEARCH`, and `ADAPTER_DOMAIN_SUFFIX` from OpenVPN and Azure, `<dnssuffix>`
+from an Azure profile, and the search domains openfortivpn writes), at most 64. Each
+one is reviewed and saved as a single wildcard route, `*.corp.customer-a.example`,
+under the same rules as a network, so every name below it opens through that
+connection. A single label and a public registry suffix such as `com.br` are dropped:
+they would capture unrelated names. A full tunnel offers no networks but still offers
+its domains. Pangolin announces none.
+
 Reviewed import of what a gateway already installs is not dynamic route discovery:
-DNS-assisted discovery and importing pushed DNS search domains remain out of scope.
+TunnelBoard never learns a route from a DNS answer.
+
+## Names only a VPN knows
+
+`sing_box.vpn_name_lookup` (default `true`) finds internal names that no domain route
+covers, so they do not have to be added one by one:
+
+```json
+"vpn_name_lookup": true
+```
+
+Public DNS is always asked first, and its answer stands. Only a name it does not have
+is asked of every connection that has saved networks, through the DNS of its own
+tunnel. The answer is used only when both hold:
+
+- its address is inside the networks saved for that same connection, which is also
+  what routes the traffic, whatever the protocol;
+- no other connection answers the same name inside its own networks. Then the name
+  stays unresolved, because choosing would be a guess.
+
+A network broader than `/8` (IPv4) or `/16` (IPv6) is not accepted as evidence. The
+agent also checks what the VPN's resolvers answer for a random name, and treats that
+address as "no such name"; an explicit `internal_dns` is asked directly and skips this
+check. A stopped connection refuses at once; one that does not answer delays a missing
+name by at most 3 seconds.
+
+This sends every name that public DNS does not have to the DNS servers of all running
+connections, so one customer's servers can see the names of another's. Set it to
+`false` to avoid that; imported domains and routes you add keep working.
+
+Limits:
+
+- It works only for names the operating system sends to sing-box. On Linux that is all
+  of them. Windows is expected to do the same through strict routing and has not been
+  tested. On macOS it depends on the system's DNS server: one on the local network,
+  such as a home router, is reached without the TUN, and then only domain routes work.
+- The connection's image must be rebuilt and the connection restarted once, and routes
+  must be applied once.
+
+**Find the VPN for an address**, in the application menu, asks every running connection
+about one name on request and offers to add the route.
 
 ## Experimental transport endpoint exclusion
 

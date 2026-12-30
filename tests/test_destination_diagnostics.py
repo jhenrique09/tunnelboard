@@ -365,6 +365,34 @@ class DestinationDiagnosticServiceTestCase(unittest.TestCase):
         self.assertNotIn("private", json.dumps(document))
         self.assertNotIn("hidden", json.dumps(document))
 
+    def test_a_name_without_a_domain_route_belongs_to_the_network_of_its_address(self):
+        service = self.service()
+        owner = self.owner
+
+        class ByAddress:
+            def inspect(self, _settings, destination):
+                found = destination.host == "10.20.0.5"
+                return SimpleNamespace(client=owner if found else None, match="cidr")
+
+        class Host(FakeHost):
+            def dns(self, _host, _timeout): return HostDnsResult(1, ("10.20.0.5",))
+
+        class Observed(FakeObserved):
+            asked = []
+            def correlate(self, _settings, destination, expected, *_rest):
+                self.asked.append(destination.host)
+                # sing-box records the address: nothing told it the name.
+                return ControllerObservation(
+                    "matched" if destination.host == "10.20.0.5" else "missing", expected
+                )
+
+        service.route_intent, service.host, service.observed_path = ByAddress(), Host(), Observed()
+        result = service.diagnose(
+            self.settings, self.selected, "intranet.corp.example.com", 443
+        ).to_dict()
+        self.assertEqual((result["owner_client"], result["outcome"]), ("customer-a", "reachable"))
+        self.assertIn("10.20.0.5", Observed.asked)
+
     def test_each_blocking_state_stops_at_the_first_failed_stage(self):
         cases = (
             ({"owner": False}, "configured_ownership"),

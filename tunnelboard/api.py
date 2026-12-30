@@ -108,6 +108,11 @@ class DiagnosticRequest(BaseModel):
     target: str = Field(min_length=1, max_length=2048)
 
 
+class NameLookupRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    address: str = Field(min_length=1, max_length=2048)
+
+
 class DestinationDiagnosticRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     destination: str = Field(min_length=1, max_length=2048)
@@ -597,6 +602,10 @@ def create_app(
     @app.post(f"/api/{API_VERSION}/vpns/{{client}}/diagnostics")
     def run_diagnostic(client: str, payload: DiagnosticRequest):
         return domain.run_diagnostic(client, payload.tool, payload.target)
+
+    @app.post(f"/api/{API_VERSION}/name-lookup")
+    async def lookup_name(payload: NameLookupRequest):
+        return await asyncio.to_thread(domain.lookup_name, payload.address)
 
     @app.post(f"/api/{API_VERSION}/vpns/{{client}}/destination-diagnostics")
     async def diagnose_destination(client: str, payload: DestinationDiagnosticRequest):

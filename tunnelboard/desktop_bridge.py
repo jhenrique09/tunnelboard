@@ -110,6 +110,7 @@ class DesktopBridge:
             "wait_vpn_status": self._wait_vpn_status,
             "compose_logs": self._compose_logs,
             "diagnostic": self._diagnostic,
+            "lookup_name": self._lookup_name,
             "destination_diagnostic": self._destination_diagnostic,
             "cancel_destination_diagnostic": self._cancel_destination_diagnostic,
             "preview_favorite_service": self._preview_favorite_service,
@@ -555,6 +556,13 @@ class DesktopBridge:
             self._string(payload.get("client"), "client", 63),
             tool,
             self._string(payload.get("target"), "target", 2048),
+        )
+
+    def _lookup_name(self, payload):
+        if set(payload) != {"address"}:
+            raise TunnelBoardError("name lookup payload is invalid")
+        return self.application.lookup_name(
+            self._string(payload.get("address"), "address", 2048)
         )
 
     def _destination_diagnostic(self, payload):

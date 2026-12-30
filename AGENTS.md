@@ -42,7 +42,8 @@ future work. Record ideas for them in `FUTURE_FEATURES.md` (private docs
 repository); do not
 add partial implementations. Reviewed import of the networks a gateway already
 installs in a driver's own namespace is not route discovery and is in scope: it
-follows `VPN_ROUTE_SYNC_IMPLEMENTATION_PLAN.md` (private docs repository), keeps
+also covers the DNS domains the gateway announces, follows
+`VPN_ROUTE_SYNC_IMPLEMENTATION_PLAN.md` (private docs repository), keeps
 routes with `origin: vpn` distinct from manual routes, never changes a manual
 route, and never activates routing without an operator action. Pangolin is the reviewed exception: its official CLI
 owns the WireGuard transport behind the same isolated driver contract, kill switch,
@@ -92,6 +93,10 @@ evidence; it belongs to the future desktop shell, under its own review.
   a refused or stopped destination is refused rather than accepted; it is emitted
   only while no other client routes domains through its internal DNS.
 - Reject ambiguous CIDR overlap across clients.
+- Use an address found by asking the VPNs for an unrouted name only when public DNS has
+  none, the address is inside the saved networks of the connection that answered, and no
+  other connection proves the same name. Never pick between two, and never learn or save
+  a route from a DNS answer.
 - Do not use `FIREWALL_OUTBOUND_SUBNETS` for networks that must be reached through
   the VPN; that option routes those networks outside the tunnel.
 - Never silently install the host sing-box service. Desktop startup may activate an

@@ -243,6 +243,32 @@ class ApiTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(calls, [("alpha", "service.example.com", 443, False)])
         self.assertEqual(invalid.status_code, 422)
 
+    async def test_name_lookup_returns_the_service_result_and_refuses_addresses(self):
+        from tunnelboard.name_lookup import NameLookupService
+
+        class Host:
+            def dns(self, _hostname, _timeout):
+                raise TimeoutError
+
+        self.app.state.application.name_lookup = NameLookupService(
+            query=lambda _client, _hostname: ("10.99.0.5",), host=Host()
+        )
+        found = await self.client.post(
+            "/api/v1/name-lookup",
+            headers=self.mutable_headers,
+            json={"address": "https://intranet.corp.example.com/start"},
+        )
+        refused = await self.client.post(
+            "/api/v1/name-lookup",
+            headers=self.mutable_headers,
+            json={"address": "10.99.0.5"},
+        )
+        self.assertEqual(found.status_code, 200)
+        self.assertEqual(found.json()["host"], "intranet.corp.example.com")
+        self.assertEqual({item["state"] for item in found.json()["results"]}, {"found"})
+        self.assertGreaterEqual(refused.status_code, 400)
+        self.assertEqual(refused.json()["code"], "error.name_lookup_address")
+
     async def test_destination_diagnostic_can_be_cancelled_without_runtime_access(self):
         application = self.app.state.application
         cancellation = threading.Event()
