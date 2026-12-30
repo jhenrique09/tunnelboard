@@ -204,6 +204,7 @@ says where the rest is, and [Packaging](PACKAGING.md#removal) lists the limits o
 | The browser shows a TunnelBoard page | The VPN that owns this address is not connected. The page says why and reloads when it is back. |
 | An HTTPS website shows a connection error instead of that page | The help page certificate is not trusted, or the browser was already open when it was installed. Reopen the browser. |
 | On Windows, domain routes cannot be activated | A Group Policy controls DNS on this computer. IP and network routes still work. |
+| A Pangolin connection stops because its session expired | Start it again. It asks you to sign in in the browser. |
 | A Fortinet SAML connection asks you to sign in again | Its session ended with the VPN process. This is expected. |
 
 The **Diagnostics** tab runs read-only checks of the whole installation. If that does not explain it,

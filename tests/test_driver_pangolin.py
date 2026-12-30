@@ -661,6 +661,116 @@ class RecoveryTest(unittest.IsolatedAsyncioTestCase):
                 self.assertFalse(state.retrying)
                 self.assertIsNone(driver._retry_at)
 
+    async def _start_with_a_saved_session(self, driver):
+        """Reuse a saved session until Olm runs, as an explicit start does."""
+        driver._bootstrap_endpoints = AsyncMock(
+            return_value=(Endpoint("198.51.100.20", 21820, "udp"),)
+        )
+        with patch(
+            "tunnelboard_tunnel_pangolin.driver._active_account_matches_endpoint",
+            return_value=True,
+        ):
+            await driver.start()
+        await driver.observe()
+        tunnel = Mock(running=True, stop=AsyncMock())
+
+        async def start_tunnel():
+            driver._tunnel = tunnel
+
+        driver._start_tunnel = start_tunnel
+        return tunnel
+
+    async def test_a_session_refused_at_registration_opens_one_new_sign_in(self):
+        for code in ("ORG_ACCESS_POLICY_SESSION_EXPIRED", "INVALID_USER_SESSION", "USER_ID_MISMATCH"):
+            with self.subTest(code=code), tempfile.TemporaryDirectory() as directory, patch(
+                "tunnelboard_tunnel_pangolin.driver.SOCKET_PATH", Path(directory) / "olm.sock"
+            ), patch("tunnelboard_tunnel_pangolin.driver.SupervisedProcess") as supervised:
+                login = Mock(running=True, start=AsyncMock(), stop=AsyncMock())
+                supervised.return_value = login
+                driver = plugin()
+                tunnel = await self._start_with_a_saved_session(driver)
+                driver._read_status = AsyncMock(
+                    return_value={"error": {"code": code, "message": "denied"}}
+                )
+                state = await driver.observe()
+
+                self.assertIs(state.state, TunnelState.CONNECTING)
+                self.assertEqual(state.message_code, "driver.auth.device_requesting")
+                self.assertEqual(state.transport_endpoints, ())
+                tunnel.stop.assert_awaited_once_with()
+                supervised.assert_called_once()
+                self.assertEqual(supervised.call_args.args[0][:2], ["pangolin", "login"])
+
+                driver._on_raw_line("First copy your one-time code: ABCD-EFGH")
+                state = await driver.observe()
+                self.assertIs(state.state, TunnelState.AUTH_REQUIRED)
+                self.assertIsNotNone(state.challenge)
+
+                # The new session is refused as well: end the attempt, never loop.
+                login.running, login.returncode = False, 0
+                driver._protect_session_files = Mock()
+                await driver.observe()
+                state = await driver.observe()
+                self.assertIs(state.state, TunnelState.FAILED)
+                self.assertIs(state.error_code, ErrorCode.CREDENTIALS_REJECTED)
+                supervised.assert_called_once()
+
+    async def test_a_slow_new_sign_in_is_not_interrupted_by_a_retry(self):
+        with tempfile.TemporaryDirectory() as directory, patch(
+            "tunnelboard_tunnel_pangolin.driver.SOCKET_PATH", Path(directory) / "olm.sock"
+        ), patch("tunnelboard_tunnel_pangolin.driver.SupervisedProcess") as supervised:
+            login = Mock(running=True, start=AsyncMock(), stop=AsyncMock())
+            supervised.return_value = login
+            driver = plugin()
+            await self._start_with_a_saved_session(driver)
+            driver._read_status = AsyncMock(return_value={
+                "error": {"code": "ORG_ACCESS_POLICY_SESSION_EXPIRED", "message": "denied"}
+            })
+            # Even when the refusal arrives while a retry is already scheduled.
+            await driver._start_tunnel()
+            driver._bootstrap_ready = False
+            driver._schedule_retry()
+            for moment in (100, 200, 400):
+                with patch("tunnelboard_tunnel_pangolin.driver.time", Mock(monotonic=Mock(return_value=moment))):
+                    state = await driver.observe()
+                self.assertIs(state.state, TunnelState.CONNECTING)
+                self.assertIsNone(driver._retry_at)
+            login.stop.assert_not_awaited()
+            supervised.assert_called_once()
+
+    async def test_a_policy_a_sign_in_cannot_satisfy_still_fails(self):
+        for code in ("ORG_ACCESS_POLICY_DENIED", "ORG_ACCESS_POLICY_PASSWORD_EXPIRED",
+                     "ORG_ACCESS_POLICY_2FA_REQUIRED", "CLIENT_BLOCKED"):
+            with self.subTest(code=code), patch(
+                "tunnelboard_tunnel_pangolin.driver.SupervisedProcess"
+            ) as supervised:
+                driver = plugin()
+                await self._start_with_a_saved_session(driver)
+                driver._read_status = AsyncMock(
+                    return_value={"error": {"code": code, "message": "denied"}}
+                )
+                state = await driver.observe()
+                self.assertIs(state.state, TunnelState.FAILED)
+                supervised.assert_not_called()
+
+    async def test_a_session_that_expires_after_connecting_waits_for_an_explicit_start(self):
+        with patch("tunnelboard_tunnel_pangolin.driver.SupervisedProcess") as supervised:
+            driver = plugin()
+            await self._start_with_a_saved_session(driver)
+            driver._observe = AsyncMock(
+                return_value=VendorState(TunnelState.CONNECTED, "pangolin")
+            )
+            await driver.observe()
+            del driver._observe
+            await driver._start_tunnel()
+            driver._read_status = AsyncMock(return_value={
+                "error": {"code": "ORG_ACCESS_POLICY_SESSION_EXPIRED", "message": "denied"}
+            })
+            state = await driver.observe()
+        self.assertIs(state.state, TunnelState.FAILED)
+        self.assertIs(state.error_code, ErrorCode.CREDENTIALS_REJECTED)
+        supervised.assert_not_called()
+
     async def test_a_token_rejection_cancels_a_pending_retry_and_cannot_be_overwritten(self):
         driver = plugin()
         driver._session_available = True

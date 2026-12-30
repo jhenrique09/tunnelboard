@@ -88,6 +88,10 @@ TUNNEL_RECOVERY_DELAY = 15.0
 # resolved again only after this long, not once per supervision cycle.
 PEER_RESOLVE_TTL = 60.0
 SESSION_STATUS_ERRORS = frozenset({"INVALID_USER_SESSION", "USER_ID_MISMATCH"})
+# Registration refusals that a new sign-in resolves. The token exchange still accepts
+# such a session, so only Olm's registration reports it. Other access policies, such
+# as an expired password or missing two-factor authentication, need the dashboard.
+SIGN_IN_STATUS_ERRORS = SESSION_STATUS_ERRORS | {"ORG_ACCESS_POLICY_SESSION_EXPIRED"}
 CONFIG_STATUS_ERRORS = frozenset({
     "OLM_NOT_FOUND", "CLIENT_ID_NOT_FOUND", "CLIENT_NOT_FOUND", "CLIENT_BLOCKED",
     "CLIENT_PENDING", "ORG_NOT_FOUND", "USER_ID_NOT_FOUND",
@@ -210,6 +214,9 @@ class PangolinPlugin(TunnelPlugin):
         self._dns_configured = False
         self._malformed_status_reads = 0
         self._session_available = False
+        # Set while an explicit start reuses a saved session that has not connected
+        # yet: a rejection then opens one device login instead of ending the attempt.
+        self._may_sign_in_again = False
         self._retry_at: float | None = None
         self._retry_delay = RETRY_INITIAL_DELAY
         self._disconnected_at: float | None = None
@@ -236,6 +243,7 @@ class PangolinPlugin(TunnelPlugin):
         self._stopped = False
         if _active_account_matches_endpoint(self.context.config):
             self._session_available = True
+            self._may_sign_in_again = True
             try:
                 self._bootstrap_transport_endpoints = await self._bootstrap_endpoints()
             except ServerUnavailable:
@@ -258,6 +266,10 @@ class PangolinPlugin(TunnelPlugin):
                 self.context.log("reusing stored Pangolin device authorization")
                 return
 
+        await self._start_login()
+
+    async def _start_login(self) -> None:
+        self._may_sign_in_again = False
         environment = _cli_environment()
         environment["BROWSER"] = "/bin/true"
         self._login = SupervisedProcess(
@@ -271,6 +283,29 @@ class PangolinPlugin(TunnelPlugin):
         # EOF prevents it from waiting on a terminal that this image does not have.
         self._login.close_stdin()
         self.context.log("started Pangolin device authorization")
+
+    async def _sign_in_again(self) -> VendorState:
+        """Replace a saved session the server refused with one new device login.
+
+        The session can expire under an organization policy while the token exchange
+        still accepts it. Failing here would make every later start reuse the same
+        session and fail the same way, with no sign-in ever offered.
+        """
+        await self._stop_processes()
+        if self._stopped:
+            return VendorState(TunnelState.STOPPED)
+        self.context.reset_resolver()
+        self._session_available = False
+        self._failure = None
+        self._last_process_error = ""
+        self._retry_at = None
+        self._retry_delay = RETRY_INITIAL_DELAY
+        self._disconnected_at = None
+        self.context.log("the saved Pangolin session was refused; a new sign-in is required")
+        await self._start_login()
+        return VendorState(
+            TunnelState.CONNECTING, message_code="driver.auth.device_requesting"
+        )
 
     def _on_raw_line(self, line: str) -> None:
         match = USER_CODE_RE.fullmatch(line.strip())
@@ -328,6 +363,7 @@ class PangolinPlugin(TunnelPlugin):
             return VendorState(TunnelState.STOPPED)
         if state.state is TunnelState.CONNECTED:
             self._established = True
+            self._may_sign_in_again = False
             self._disconnected_at = None
             self._retry_delay = RETRY_INITIAL_DELAY
         elif self._session_available:
@@ -362,10 +398,14 @@ class PangolinPlugin(TunnelPlugin):
         state = await self._observe()
         if self._stopped:
             return VendorState(TunnelState.STOPPED)
+        if self._login is not None:
+            # The refused session was replaced by a sign-in, which ends the retry.
+            return state
         if state.state is not TunnelState.CONNECTED:
             return None
         self._retry_at = None
         self._established = True
+        self._may_sign_in_again = False
         self._disconnected_at = None
         self._retry_delay = RETRY_INITIAL_DELAY
         self.context.log("the Pangolin tunnel recovered before its scheduled retry")
@@ -421,6 +461,8 @@ class PangolinPlugin(TunnelPlugin):
     async def _observe(self) -> VendorState:
         if self._failure is not None:
             code, message = self._failure
+            if code is ErrorCode.CREDENTIALS_REJECTED and self._may_sign_in_again:
+                return await self._sign_in_again()
             return VendorState(TunnelState.FAILED, error_code=code, message_code=f"driver.error.{code.value}")
 
         if self._tunnel is None:
@@ -487,6 +529,8 @@ class PangolinPlugin(TunnelPlugin):
             message = redact_line(str(failure["message"]), limit=320)
             code = redact_line(str(failure.get("code", "")), limit=80)
             detail = f"{code}: {message}" if code else message
+            if code in SIGN_IN_STATUS_ERRORS and self._may_sign_in_again:
+                return await self._sign_in_again()
             if code in SESSION_STATUS_ERRORS or code.startswith("ORG_ACCESS_POLICY_"):
                 error_code = ErrorCode.CREDENTIALS_REJECTED
             elif code in CONFIG_STATUS_ERRORS or code.startswith("TERMINATED_"):

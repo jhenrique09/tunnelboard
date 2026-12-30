@@ -159,7 +159,9 @@ server or transport failures retry inside the existing container after 5, 10, 20
 40, and then 60 seconds until recovery or an explicit Stop. The SOCKS5
 endpoint stays closed during recovery and the kill switch remains mandatory.
 Rejected sessions, certificate errors, and explicit access denials require operator
-action instead of automatic retries.
+action instead of automatic retries. When an explicit start finds that the saved
+session expired, including under an organization's session-length policy, the driver
+opens one new device sign-in in the same attempt.
 
 After an established connection drops, OpenVPN, Fortinet, and Azure also keep
 native reconnection active without the former 90-second cutoff. When a process

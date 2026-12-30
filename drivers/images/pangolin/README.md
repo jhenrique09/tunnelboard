@@ -19,18 +19,21 @@ The host assigns the same stable hostname as the container, such as
 `tunnelboard-customer-a`. Pangolin session data is written below `/tunnelboard/state`, mounted
 from the root-owned named volume `tunnelboard-pangolin-3-state`; its directory is kept
 mode `0700`. Container restarts and recreation reuse a complete account only when
-its recorded origin matches the configured server. Removing the VPN registration
-also removes the volume. The tunnel process is always attached so its generated
-client secret is neither copied into an argument list nor left in an unsupervised
-background process. Pangolin's default hole punching remains enabled; peer transport
-endpoints reported by Olm are synchronized into the agent-owned default-deny policy.
-Before Olm starts, the plugin performs its authenticated token exchange, resolves
-only the exit nodes returned by the server, and adds their UDP transports to that
-policy. Those coordination endpoints remain approved while peer endpoints rotate;
+its recorded origin matches the configured server. The token exchange still accepts a
+session that an organization's session-length policy has expired; only Olm's
+registration refuses it. A saved session refused there during an explicit start is
+replaced through one new device login, and a second refusal ends the attempt. Removing
+the VPN registration also removes the volume. The tunnel process is always attached so
+its generated client secret is neither copied into an argument list nor left in an
+unsupervised background process. Pangolin's default hole punching remains enabled; peer
+transport endpoints reported by Olm are synchronized into the agent-owned default-deny
+policy. Before Olm starts, the plugin performs its authenticated token exchange,
+resolves only the exit nodes returned by the server, and adds their UDP transports to
+that policy. Those coordination endpoints remain approved while peer endpoints rotate;
 replacing them would strand Olm after its first status response. Health additionally
 requires at least one reported peer to be connected when peers exist. This avoids
-assuming that the dashboard and transport endpoints share an address or that an
-empty WireGuard interface is a working tunnel.
+assuming that the dashboard and transport endpoints share an address or that an empty
+WireGuard interface is a working tunnel.
 
 The CLI's host-wide DNS override is disabled inside this image. Its Linux
 implementation writes a backup beside `/etc/resolv.conf`, which is incompatible
