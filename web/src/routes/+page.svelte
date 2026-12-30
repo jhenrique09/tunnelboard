@@ -176,7 +176,7 @@
     const connection = dashboard.vpns.find((item) => item.id === dashboard.visibleChallenge?.client);
     const current = connection?.challenge ?? null;
     if (!current) {
-      dashboard.presentChallenge(null);
+      dashboard.dismissChallenge(dashboard.visibleChallenge.client);
       // Closing the dialog is not an explanation. A completed sign-in needs none —
       // the card turns green — but a connection that stopped waiting looks exactly
       // the same from here unless it is said out loud.
@@ -190,8 +190,7 @@
         );
       }
     } else if (current.id !== dashboard.visibleChallenge.id) {
-      dashboard.hiddenChallenge = null;
-      dashboard.presentChallenge(current);
+      dashboard.revealChallenge(current);
     }
   });
 

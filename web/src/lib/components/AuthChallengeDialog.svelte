@@ -20,12 +20,15 @@
 
   let {
     challenge,
+    name,
     client,
     onclose
   }: {
     challenge: AuthChallenge;
+    /** The connection asking, so requests from several are told apart. */
+    name: string;
     client: TunnelBoardClient;
-    onclose: (cancelled?: boolean) => void;
+    onclose: (answered: AuthChallenge, cancelled: boolean) => void;
   } = $props();
 
   // Answers live in this component and nowhere else. They are sent once and
@@ -65,7 +68,7 @@
 
   function dismiss() {
     clear();
-    onclose(false);
+    onclose(challenge, false);
   }
 
   async function submit(event: Event) {
@@ -73,11 +76,13 @@
     if (!complete || submitting) return;
     submitting = true;
     error = '';
+    // Another request can be on screen by the time the host answers.
+    const answered = challenge;
     try {
       const keep = rememberable && remember;
-      await client.submitAuth(challenge.client, challenge.id, { ...answers }, keep);
+      await client.submitAuth(answered.client, answered.id, { ...answers }, keep);
       clear();
-      onclose(false);
+      onclose(answered, false);
     } catch (reason) {
       error = userFacingError(reason, t('sign_in_not_accepted'));
       clear();
@@ -89,10 +94,11 @@
   async function cancel() {
     submitting = true;
     error = '';
+    const answered = challenge;
     try {
-      await client.cancelAuth(challenge.client, challenge.id);
+      await client.cancelAuth(answered.client, answered.id);
       clear();
-      onclose(true);
+      onclose(answered, true);
     } catch (reason) {
       error = userFacingError(
         reason,
@@ -108,8 +114,7 @@
   <div class="dialog" role="dialog" {@attach dialogFocus} {@attach dialogEscape(() => { if (!submitting) void cancel(); })} aria-modal="true" aria-labelledby="auth-title">
     <header>
       <div>
-        <p class="eyebrow">{challenge.client}</p>
-        <h2 id="auth-title">{t('sign_in_title')}</h2>
+        <h2 id="auth-title">{t('sign_in_title', { name })}</h2>
       </div>
       <!-- A closed credential dialog must not leave its container waiting forever.
            The explicit button and this window control perform the same cancellation. -->

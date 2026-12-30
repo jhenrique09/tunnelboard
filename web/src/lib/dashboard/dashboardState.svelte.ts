@@ -78,10 +78,11 @@ export class DashboardState {
 
   challenge = $state<AuthChallenge | null>(null);
   certificateChallenge = $state<AuthChallenge | null>(null);
-  // Cancellation takes a poll to reach the operation record. Remember that specific
-  // challenge meanwhile so the dialog does not reopen between the click and the
-  // driver's stopped observation. A new request has a new id and is still shown.
-  hiddenChallenge = $state<string | null>(null);
+  // An answer or a cancellation takes a poll to reach the operation record. Remember
+  // that specific challenge meanwhile so its dialog does not reopen before then. A new
+  // request has a new id and is still shown. Kept per connection, because several can
+  // be signing in at once.
+  hiddenChallenges = $state<Record<string, string>>({});
 
   failure = $state('');
   failureRetry = $state<(() => Promise<void>) | null>(null);
@@ -273,13 +274,21 @@ export class DashboardState {
     return connectionOperationBusy(vpnName, this.activeOperation, this.vpnOperations, this.pendingVpnActions);
   }
 
-  presentChallenge(pending: AuthChallenge | null) {
-    if (!pending) {
-      this.challenge = null;
-      this.certificateChallenge = null;
-      return;
-    }
-    if (pending.id === this.hiddenChallenge) return;
+  /** The name a connection is shown under, or its id while it is not listed yet. */
+  connectionName(client: string): string {
+    return this.vpns.find((vpn) => vpn.id === client)?.name ?? client;
+  }
+
+  /**
+   * Shows a connection's sign-in request, unless the operator closed it or another
+   * connection is already asking. Replacing that one would discard what is being typed
+   * and move the answer to a different connection. The request that waits is offered
+   * again by the next poll of its own operation.
+   */
+  presentChallenge(pending: AuthChallenge) {
+    if (pending.id === this.hiddenChallenges[pending.client]) return;
+    const visible = this.visibleChallenge;
+    if (visible && visible.client !== pending.client) return;
     if (pending.gateway_certificate_sha256) {
       this.challenge = null;
       this.certificateChallenge = pending;
@@ -287,6 +296,31 @@ export class DashboardState {
       this.certificateChallenge = null;
       this.challenge = pending;
     }
+  }
+
+  /** Shows a request the operator asked for, even one closed before. */
+  revealChallenge(pending: AuthChallenge) {
+    const { [pending.client]: _hidden, ...remaining } = this.hiddenChallenges;
+    this.hiddenChallenges = remaining;
+    this.challenge = null;
+    this.certificateChallenge = null;
+    this.presentChallenge(pending);
+  }
+
+  /** Withdraws the request of one connection, leaving any other on screen. */
+  dismissChallenge(client: string) {
+    if (this.visibleChallenge?.client !== client) return;
+    this.challenge = null;
+    this.certificateChallenge = null;
+  }
+
+  /** Closes the dialog of a request the operator answered or cancelled. */
+  closeChallenge(answered: AuthChallenge, cancelled: boolean) {
+    if (cancelled && this.vpnOperations[answered.client]) {
+      this.interruptedVpnOperations = { ...this.interruptedVpnOperations, [answered.client]: true };
+    }
+    this.hiddenChallenges = { ...this.hiddenChallenges, [answered.client]: answered.id };
+    if (this.visibleChallenge?.id === answered.id) this.dismissChallenge(answered.client);
   }
 
   toggleOrganizationGroup(group: string) {

@@ -201,6 +201,9 @@ export class StatusSync {
     state.activeOperation = operation;
     // This call's own record: another operation may take the shared slot meanwhile.
     let current = operation;
+    // The connection this operation last asked to sign in. Only its request is
+    // withdrawn: another connection can be signing in at the same time.
+    let asking: string | null = null;
     try {
       for (;;) {
         const polled = await this.pollOperation(operation.id);
@@ -209,19 +212,15 @@ export class StatusSync {
         // An operation that pauses for a sign-in carries the challenge on its own
         // record, so polling it is all the UI needs to know to ask. A challenge the
         // operator hid is not asked again until they ask for it from the connection.
-        const pending = current.challenge ?? null;
-        if (!pending) {
-          state.presentChallenge(null);
-        } else if (pending.id !== state.hiddenChallenge) {
-          state.presentChallenge(pending);
-        }
+        const pending = current.status === 'running' ? current.challenge ?? null : null;
+        if (asking && asking !== pending?.client) state.dismissChallenge(asking);
+        asking = pending?.client ?? null;
+        if (pending) state.presentChallenge(pending);
         if (current.status === 'succeeded') {
-          state.presentChallenge(null);
           if (refreshAfterSuccess) await this.refreshVpns();
           return current;
         }
         if (current.status === 'failed') {
-          state.presentChallenge(null);
           const operationError = formatMessage(
             current.error_code,
             current.error_arguments
@@ -259,18 +258,15 @@ export class StatusSync {
         current = newestOperation(current, polled);
         this.acceptOperationProgress(polled);
         const pending = current.challenge ?? null;
-        if (!pending) {
-          if (state.visibleChallenge?.client === vpnName) state.presentChallenge(null);
-        } else if (pending.id !== state.hiddenChallenge) {
-          state.presentChallenge(pending);
-        }
+        if (pending) state.presentChallenge(pending);
+        else state.dismissChallenge(vpnName);
         if (current.status === 'succeeded') {
-          if (state.visibleChallenge?.client === vpnName) state.presentChallenge(null);
+          state.dismissChallenge(vpnName);
           await this.refreshVpns();
           return;
         }
         if (current.status === 'failed') {
-          if (state.visibleChallenge?.client === vpnName) state.presentChallenge(null);
+          state.dismissChallenge(vpnName);
           if (!state.interruptedVpnOperations[vpnName]) {
             const operationError = formatMessage(current.error_code, current.error_arguments);
             state.reportFailure(operationFailureTitle, operationError, null, current.error_code);

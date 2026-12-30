@@ -13,12 +13,15 @@
 
   let {
     challenge,
+    name,
     client,
     onclose
   }: {
     challenge: AuthChallenge;
+    /** The connection asking, so requests from several are told apart. */
+    name: string;
     client: TunnelBoardClient;
-    onclose: (cancelled?: boolean) => void;
+    onclose: (answered: AuthChallenge, cancelled: boolean) => void;
   } = $props();
 
   let verified = $state(false);
@@ -35,9 +38,11 @@
     if (!verified || !digest || lapsed || submitting) return;
     submitting = true;
     error = '';
+    // Another request can be on screen by the time the host answers.
+    const answered = challenge;
     try {
-      await client.confirmGatewayCertificate(challenge.client, challenge.id, digest);
-      onclose(false);
+      await client.confirmGatewayCertificate(answered.client, answered.id, digest);
+      onclose(answered, false);
     } catch (reason) {
       error = userFacingError(reason, t('certificate_confirm_failed'));
     } finally {
@@ -49,9 +54,10 @@
     if (submitting) return;
     submitting = true;
     error = '';
+    const answered = challenge;
     try {
-      await client.cancelAuth(challenge.client, challenge.id);
-      onclose(true);
+      await client.cancelAuth(answered.client, answered.id);
+      onclose(answered, true);
     } catch (reason) {
       error = userFacingError(reason, t('certificate_cancel_failed'));
     } finally {
@@ -69,8 +75,7 @@
   >
     <header>
       <div>
-        <p class="eyebrow">{challenge.client}</p>
-        <h2 id="gateway-certificate-title">{t('certificate_title')}</h2>
+        <h2 id="gateway-certificate-title">{t('certificate_title', { name })}</h2>
       </div>
       <button
       class="icon-button"
