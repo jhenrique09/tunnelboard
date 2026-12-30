@@ -8,15 +8,22 @@ from __future__ import annotations
 import contextlib
 import ipaddress
 import os
+import re
 import shlex
 import socket
 import struct
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
+
+from tunnelboard_tunnel_contract import MAX_OFFERED_DOMAINS, normalize_offered_domain
 
 
 RESOLV_CONF = Path("/etc/resolv.conf")
 BACKUP = Path("/run/tunnelboard/resolv.conf.original")
+# The DNS suffixes the gateway announced, one per line. They are reported to the host
+# and never written to the resolver as a search list, which would change lookups.
+DOMAINS = Path("/run/tunnelboard/tunnel-domains")
+MAX_DOMAINS_BYTES = 64 * 1024
 PROC_ROUTE = Path("/proc/net/route")
 # Docker's embedded resolver. Podman has none: its DNS server listens on the
 # gateway address of the container network instead.
@@ -113,6 +120,79 @@ def pushed_dns(environment: Mapping[str, str]) -> tuple[str, ...]:
     return tuple(servers)
 
 
+DOMAIN_OPTIONS = frozenset({"domain", "domain-search", "adapter_domain_suffix"})
+# OpenVPN 2.6 and newer also describe pushed `dns` options in the environment.
+DNS_DOMAIN_VARIABLE = re.compile(
+    r"dns_(?:search_domain|server_\d+_resolve_domain)_\d+"
+)
+
+
+def _normalized_domains(values: Iterable[str]) -> tuple[str, ...]:
+    found = {
+        domain for value in values if (domain := normalize_offered_domain(value)) is not None
+    }
+    return tuple(sorted(found)[:MAX_OFFERED_DOMAINS])
+
+
+def pushed_domains(environment: Mapping[str, str]) -> tuple[str, ...]:
+    """Return the usable DNS suffixes a gateway pushed, in canonical order."""
+    values: list[str] = []
+    for key, value in environment.items():
+        if DNS_DOMAIN_VARIABLE.fullmatch(key):
+            values.append(value)
+            continue
+        if not key.removeprefix("foreign_option_").isdigit() or not key.startswith(
+            "foreign_option_"
+        ):
+            continue
+        try:
+            parts = shlex.split(value)
+        except ValueError:
+            continue
+        if (
+            len(parts) >= 3
+            and parts[0].lower() == "dhcp-option"
+            and parts[1].lower() in DOMAIN_OPTIONS
+        ):
+            values.extend(parts[2:])
+    return _normalized_domains(values)
+
+
+def record_domains(domains: Sequence[str], *, path: Path = DOMAINS) -> None:
+    """Keep the announced suffixes for the agent. Losing them never fails a tunnel."""
+    with contextlib.suppress(OSError):
+        if not domains:
+            path.unlink(missing_ok=True)
+            return
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("".join(f"{domain}\n" for domain in domains), encoding="utf-8")
+        path.chmod(0o600)
+
+
+def tunnel_domains(
+    *, resolv_conf: Path = RESOLV_CONF, path: Path = DOMAINS
+) -> tuple[str, ...]:
+    """The suffixes of the running tunnel: the hook's, or a vendor's `search` line.
+
+    openfortivpn has no hook. It writes the gateway's suffixes to the resolver file,
+    where the generated content never has any.
+    """
+    values: list[str] = []
+    for source, keyed in ((path, False), (resolv_conf, True)):
+        try:
+            with source.open("rb") as stream:
+                text = stream.read(MAX_DOMAINS_BYTES).decode("utf-8", errors="replace")
+        except OSError:
+            continue
+        for line in text.splitlines():
+            fields = line.split()
+            if not keyed:
+                values.extend(fields)
+            elif fields and fields[0] in {"search", "domain"}:
+                values.extend(fields[1:])
+    return _normalized_domains(values)
+
+
 def activate(
     servers: Sequence[str],
     *,
@@ -158,6 +238,7 @@ def reset_resolver(
     server: str = EMBEDDED_RESOLVER,
     resolv_conf: Path = RESOLV_CONF,
     backup: Path = BACKUP,
+    domains: Path = DOMAINS,
 ) -> bool:
     """Write the runtime's resolver, whatever an earlier tunnel left there.
 
@@ -166,6 +247,7 @@ def reset_resolver(
     nameservers that are unreachable without the tunnel, and a gateway or identity
     provider resolved by name would then fail before the tunnel exists.
     """
+    record_domains((), path=domains)
     try:
         resolv_conf.write_text(
             DEFAULT_RESOLV_CONF.replace(EMBEDDED_RESOLVER, server), encoding="utf-8"
@@ -180,6 +262,8 @@ def reset_resolver(
 def main() -> int:
     if os.environ.get("script_type") == "up":
         activate(pushed_dns(os.environ))
+        record_domains(pushed_domains(os.environ))
     elif os.environ.get("script_type") == "down":
         restore()
+        record_domains(())
     return 0

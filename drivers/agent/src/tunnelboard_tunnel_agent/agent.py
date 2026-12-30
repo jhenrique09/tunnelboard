@@ -51,6 +51,7 @@ from .plugin import (
 )
 from .redact import redact_line
 from .socks import ProxyError, Socks5Proxy
+from .tunnel_dns import TunnelResolver
 
 
 POLL_INTERVAL = 1.0
@@ -129,8 +130,12 @@ class DriverAgent:
         offered_routes: OfferedRouteMonitor | None = None,
         resolver_reset: Callable[[], bool] | None = None,
         runtime_resolver: str = EMBEDDED_RESOLVER,
+        tunnel_domains: Callable[[], tuple[str, ...]] | None = None,
     ) -> None:
         self.config = config
+        # Like the resolver reset, the container entrypoint passes the real reader:
+        # an agent built outside a container never reports its machine's domains.
+        self._tunnel_domains = tunnel_domains or (lambda: ())
         self._sink = log_sink or _print_line
         # The container entrypoint passes the real `dns_hook.reset_resolver`. The
         # default does nothing, so an agent built outside a container never
@@ -144,7 +149,10 @@ class DriverAgent:
         )
         self.plugin = plugin_class(self.context)
         self.firewall = firewall or Firewall()
-        self.proxy = proxy or Socks5Proxy(port=proxy_port, logger=self._log)
+        self.tunnel_dns = TunnelResolver(runtime_resolver=runtime_resolver)
+        self.proxy = proxy or Socks5Proxy(
+            port=proxy_port, logger=self._log, tunnel_dns=self.tunnel_dns
+        )
         self.control = control or ControlServer(self._handle_control)
         self._clock = clock
         self._state = TunnelState.STOPPED
@@ -570,6 +578,12 @@ class DriverAgent:
             healthy=healthy,
             running=running,
             infrastructure=infrastructure,
+            # A suffix is worth routing only when the tunnel can resolve it.
+            domains=(
+                self._tunnel_domains()
+                if healthy and self.tunnel_dns.nameservers()
+                else ()
+            ),
         )
 
     def _infrastructure_networks(

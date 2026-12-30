@@ -22,10 +22,15 @@ import socket
 import struct
 from typing import Callable
 
-from tunnelboard_tunnel_contract import CONTAINER_SOCKS_PORT
+from tunnelboard_tunnel_contract import (
+    CONTAINER_SOCKS_PORT,
+    TUNNEL_DNS_ADDRESS,
+    TUNNEL_DNS_PORT,
+)
 
 from .redact import redact_line
 from .streams import abort_connection, abort_server_clients, cancel_sessions
+from .tunnel_dns import TunnelResolver
 from . import uot
 
 
@@ -99,7 +104,9 @@ class Socks5Proxy:
         port: int = CONTAINER_SOCKS_PORT,
         host: str = "0.0.0.0",
         logger: Callable[[str], None] | None = None,
+        tunnel_dns: TunnelResolver | None = None,
     ) -> None:
+        self._tunnel_dns = tunnel_dns
         self.port = port
         self.host = host
         self._log = logger or (lambda _message: None)
@@ -220,6 +227,21 @@ class Socks5Proxy:
             writer.write(_reply(REPLY_SUCCEEDED))
             await writer.drain()
             await uot.relay(reader, writer)
+            return
+        if (
+            self._tunnel_dns is not None
+            and host == TUNNEL_DNS_ADDRESS
+            and port == TUNNEL_DNS_PORT
+        ):
+            # A tunnel without resolvers of its own refuses at once, so the host
+            # never waits for a VPN that cannot know any name.
+            if not self._tunnel_dns.nameservers():
+                writer.write(_reply(REPLY_CONNECTION_REFUSED))
+                await writer.drain()
+                return
+            writer.write(_reply(REPLY_SUCCEEDED))
+            await writer.drain()
+            await self._tunnel_dns.serve(reader, writer)
             return
 
         try:
