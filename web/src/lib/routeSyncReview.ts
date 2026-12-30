@@ -12,7 +12,7 @@ import type {
   VpnSummary
 } from '#lib/api/types.ts';
 import type { TunnelBoardClient } from '#lib/api/client.ts';
-import { formatNumber, formatPlural, t } from '#lib/i18n.ts';
+import { formatPlural, t } from '#lib/i18n.ts';
 import { networkKey } from '#lib/routeValidation.ts';
 
 /**
@@ -177,21 +177,28 @@ export function selectedCounts(review: RouteSyncReview, choices: ReviewChoices):
   return { add, remove };
 }
 
-/** "+3 from VPN, −1 from VPN · 5 routes added by you are not changed". */
-export function reviewSummaryLine(review: RouteSyncReview, choices: ReviewChoices): string {
+export interface ReviewSummary {
+  /** "3 routes will be added, 1 route will be removed". */
+  changes: string;
+  /** "5 routes added by you are not changed"; always stated, so the guarantee is visible. */
+  manual: string;
+}
+
+/** What a save does with the current selection. */
+export function reviewSummary(review: RouteSyncReview, choices: ReviewChoices): ReviewSummary {
   const { add, remove } = selectedCounts(review, choices);
   const changes = [
-    ...(add ? [t('route_sync_summary_add', { count: formatNumber(add) })] : []),
-    ...(remove ? [t('route_sync_summary_remove', { count: formatNumber(remove) })] : [])
+    ...(add ? [formatPlural(add, { one: 'route_sync_summary_add_one', other: 'route_sync_summary_add_other' })] : []),
+    ...(remove ? [formatPlural(remove, { one: 'route_sync_summary_remove_one', other: 'route_sync_summary_remove_other' })] : [])
   ];
-  const vpnPart = changes.length ? changes.join(', ') : t('route_sync_summary_no_changes');
-  const manual = manualRouteCount(review);
-  const manualPart = formatPlural(manual, {
-    zero: 'route_sync_summary_manual_none',
-    one: 'route_sync_summary_manual_one',
-    other: 'route_sync_summary_manual_other'
-  }, { count: formatNumber(manual) });
-  return `${vpnPart} · ${manualPart}`;
+  return {
+    changes: changes.length ? changes.join(', ') : t('route_sync_summary_no_changes'),
+    manual: formatPlural(manualRouteCount(review), {
+      zero: 'route_sync_summary_manual_none',
+      one: 'route_sync_summary_manual_one',
+      other: 'route_sync_summary_manual_other'
+    })
+  };
 }
 
 /** A save needs a ready offer the review was computed from. */
@@ -385,6 +392,27 @@ export async function transferConflictToVpn(
   const reviewed = await client.routeSyncReview(connection);
   if (!reviewed.expected_revision) return reviewed;
   return client.setRouteOrigin(connection, network, 'vpn', reviewed.expected_revision);
+}
+
+/**
+ * Hand several routes added by the operator to the VPN, one revision-aware change
+ * at a time. Each answer is reported as it arrives, so a failure part way leaves
+ * the review showing what was already handed over.
+ */
+export async function manageRoutes(
+  client: Pick<TunnelBoardClient, 'setRouteOrigin'>,
+  connection: string,
+  networks: string[],
+  expectedRevision: string,
+  onstep: (review: RouteSyncReview) => void
+): Promise<void> {
+  let revision: string | null = expectedRevision;
+  for (const network of networks) {
+    if (!revision) return;
+    const next = await client.setRouteOrigin(connection, network, 'vpn', revision);
+    onstep(next);
+    revision = next.expected_revision;
+  }
 }
 
 /** The checkbox of a row is named by what saving it does, not by the network alone. */
