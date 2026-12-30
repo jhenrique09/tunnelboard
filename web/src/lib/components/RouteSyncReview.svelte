@@ -7,8 +7,7 @@
   // lib/routeSyncReview.ts; the host enforces again that a save never touches a
   // route added by the operator.
   import { onDestroy, onMount } from 'svelte';
-  import { ArrowRightLeft, EllipsisVertical, EyeOff, Pin, Undo2, X } from '@lucide/svelte';
-  import Menu from './Menu.svelte';
+  import { ChevronRight, CircleCheck, EyeOff, TriangleAlert, X } from '@lucide/svelte';
   import type { TunnelBoardClient } from '#lib/api/client.ts';
   import type { RouteChangeReview, RouteSyncReview, RouteSyncRow } from '#lib/api/types.ts';
   import { formatDate, formatNumber, formatPlural, t } from '#lib/i18n.ts';
@@ -21,10 +20,11 @@
     defaultChoices,
     isActionableRow,
     isStaleReview,
+    manageRoutes,
     mergeChoices,
     offerStage,
     reviewSections,
-    reviewSummaryLine,
+    reviewSummary,
     rowActionLabel,
     rowCheckboxLabel,
     savePayload,
@@ -85,7 +85,11 @@
   const stage = $derived(offerStage(review?.summary, timedOut ? Number.POSITIVE_INFINITY : 0, waitForOffer));
   const sections = $derived(review ? reviewSections(review) : null);
   const actionableRows = $derived((review?.rows ?? []).filter(isActionableRow));
-  const summaryLine = $derived(review ? reviewSummaryLine(review, choices) : '');
+  const selectedCount = $derived(actionableRows.filter((item) => choices.selected.has(item.network)).length);
+  const hasProposals = $derived(Boolean(sections && (sections.withdrawn.length || sections.added.length || sections.domains.length)));
+  const summary = $derived(review ? reviewSummary(review, choices) : null);
+  const manageable = $derived((sections?.manual ?? []).flatMap((entry) => (entry.manageable ? [entry.manageable] : [])));
+  const manualOffered = $derived((sections?.manual ?? []).filter((entry) => entry.offered).length);
   const markReviewedAllowed = $derived(canMarkReviewed(review));
   const markReviewedBlocked = $derived(Boolean(review?.rows.some((item) => item.type === 'withdrawn')));
   const offerTime = $derived(review?.offer?.observed_at ?? review?.summary.checked_at ?? null);
@@ -216,6 +220,22 @@
     }, t('route_origin_failed'));
   }
 
+  function manageAll() {
+    if (!review?.expected_revision) return;
+    const revision = review.expected_revision;
+    const networks = manageable;
+    return run(async () => {
+      try {
+        await manageRoutes(client, connection, networks, revision, (next) => {
+          if (active) accept(next, true);
+        });
+      } finally {
+        // Also after a failure part way: the routes handed over so far are saved.
+        if (active) await onsaved?.();
+      }
+    }, t('route_origin_failed'));
+  }
+
   function transfer(row: RouteSyncRow) {
     transferRow = null;
     return run(async () => {
@@ -258,50 +278,41 @@
   }
 </script>
 
-{#snippet row(item: RouteSyncRow, kind: 'withdrawn' | 'new')}
-  <li class={['sync-row', { ignored: choices.ignore.has(item.network) }]}>
+{#snippet row(item: RouteSyncRow)}
+  {const ignored = $derived(choices.ignore.has(item.network))}
+  <li class={['sync-row', { ignored }]}>
     <label class="check">
       <input
         type="checkbox"
         aria-label={rowCheckboxLabel(item)}
         checked={choices.selected.has(item.network)}
-        disabled={busy || item.type === 'new_conflict' || choices.ignore.has(item.network)}
+        disabled={busy || item.type === 'new_conflict' || ignored}
         onchange={(event) => (choices = toggleSelected(choices, item.network, event.currentTarget.checked))}
       />
-      <code>{item.network}</code>
+      <span class="row-text">
+        <code>{item.network}</code>
+        {#if item.conflict}<span class="chip warning">{t('route_sync_conflict', { owner: item.conflict.owner, existing: item.conflict.existing })}</span>{/if}
+        {#if item.host_overlap}<span class="chip warning">{t('route_sync_host_overlap', { network: item.host_overlap })}</span>{/if}
+        {#if item.declined}<span class="chip">{t('route_sync_declined')}</span>{/if}
+        {#if ignored}<span class="chip">{t('route_sync_will_not_suggest')}</span>{/if}
+      </span>
     </label>
-    <span class="chips">
-      {#if item.conflict}<span class="chip warning">{t('route_sync_conflict', { owner: item.conflict.owner, existing: item.conflict.existing })}</span>{/if}
-      {#if item.host_overlap}<span class="chip warning">{t('route_sync_host_overlap', { network: item.host_overlap })}</span>{/if}
-      {#if item.declined}<span class="chip">{t('route_sync_declined')}</span>{/if}
-      {#if choices.ignore.has(item.network)}<span class="chip">{t('route_sync_will_not_suggest')}</span>{/if}
-    </span>
     <span class="row-actions">
-      <Menu label={t('route_sync_row_actions', { network: item.network })} title={t('route_sync_row_actions', { network: item.network })}>
-        {#snippet trigger()}<EllipsisVertical size={16} />{/snippet}
-        {#if kind === 'withdrawn'}
-          <button class="menu-item" role="menuitem" tabindex="-1" disabled={busy} aria-label={rowActionLabel('keep', item.network)} onclick={() => changeOrigin(item.network, 'manual')}>
-            <Pin size={15} /> <span class="item-text">{t('route_keep_action')}<small>{t('route_keep_help')}</small></span>
-          </button>
-        {:else}
-          {#if item.type === 'new_conflict' && item.conflict}
-            <button class="menu-item" role="menuitem" tabindex="-1" disabled={busy} aria-label={rowActionLabel('transfer', item.network)} onclick={() => (transferRow = item)}>
-              <ArrowRightLeft size={15} /> <span class="item-text">{t('route_sync_transfer')}<small>{t('route_sync_conflict', { owner: item.conflict.owner, existing: item.conflict.existing })}</small></span>
-            </button>
-          {/if}
-          <button
-            class="menu-item"
-            role="menuitem"
-            tabindex="-1"
-            disabled={busy}
-            aria-label={rowActionLabel(choices.ignore.has(item.network) ? 'undo' : 'dont_suggest', item.network)}
-            onclick={() => (choices = toggleIgnored(choices, item.network, !choices.ignore.has(item.network)))}
-          >
-            {#if choices.ignore.has(item.network)}<Undo2 size={15} />{:else}<EyeOff size={15} />{/if}
-            <span class="item-text">{choices.ignore.has(item.network) ? t('route_sync_undo') : t('route_sync_dont_suggest')}</span>
-          </button>
+      {#if item.type === 'withdrawn'}
+        <button class="quiet" disabled={busy} title={t('route_keep_help')} aria-label={rowActionLabel('keep', item.network)} onclick={() => changeOrigin(item.network, 'manual')}>{t('route_keep_action')}</button>
+      {:else}
+        {#if item.type === 'new_conflict' && item.conflict && !ignored}
+          <button class="quiet" disabled={busy} aria-label={rowActionLabel('transfer', item.network)} onclick={() => (transferRow = item)}>{t('route_sync_transfer')}</button>
         {/if}
-      </Menu>
+        <!-- One button for both states, so toggling it never drops keyboard focus. -->
+        <button
+          class={ignored ? 'quiet' : 'icon-button'}
+          disabled={busy}
+          title={ignored ? undefined : t('route_sync_dont_suggest')}
+          aria-label={rowActionLabel(ignored ? 'undo' : 'dont_suggest', item.network)}
+          onclick={() => (choices = toggleIgnored(choices, item.network, !ignored))}
+        >{#if ignored}{t('route_sync_undo')}{:else}<EyeOff size={15} aria-hidden="true" />{/if}</button>
+      {/if}
     </span>
     {#if transferRow?.network === item.network && item.conflict}
       <div class="transfer-confirm" role="group" aria-label={rowActionLabel('transfer', item.network)}>
@@ -329,11 +340,8 @@
       {#if applyReview && !applyReview.provider_ready}<p class="warning-text" role="alert">{t('route_review_provider_not_ready')}</p>{/if}
     </div>
   {:else if review && sections}
-    <div class="offer-meta">
-      <span>{offerLine()}</span>
-      {#if review.summary.truncated}<span class="warning-text">{t('route_sync_truncated')}</span>{/if}
-    </div>
-    <p class="summary-line" aria-live="polite"><strong>{summaryLine}</strong></p>
+    {#if embedded}<p class="offer">{offerLine()}</p>{/if}
+    {#if review.summary.truncated}<p class="state warning-text">{t('route_sync_truncated')}</p>{/if}
 
     {#if stage === 'waiting'}
       <p class="state waiting" role="status"><span class="spinner" aria-hidden="true"></span>{t('route_sync_waiting')}</p>
@@ -347,69 +355,89 @@
       <p class="state">{t('route_sync_unavailable')}</p>
     {:else if stage === 'full_tunnel' || stage === 'empty'}
       <p class="state">{stage === 'full_tunnel' ? t('route_sync_full_tunnel') : t('route_sync_empty')}</p>
-    {:else if sections.withdrawn.length === 0 && sections.added.length === 0 && sections.domains.length === 0}
-      <p class="state">{t('route_sync_nothing_to_update')}</p>
+    {:else if !hasProposals}
+      <p class="state up-to-date"><CircleCheck size={16} aria-hidden="true" />{t('route_sync_nothing_to_update')}</p>
     {/if}
 
     {#if stage === 'review'}
       {#if review.summary.full_tunnel}<p class="state">{t('route_sync_full_tunnel_domains')}</p>{/if}
+      {#if actionableRows.length > 1}
+        <div class="selection-bar">
+          <span>{t('route_sync_selected_count', { selected: formatNumber(selectedCount), total: formatNumber(actionableRows.length) })}</span>
+          <button class="quiet" disabled={busy} onclick={() => (choices = selectAll(review?.rows ?? [], choices))}>{t('route_sync_select_all')}</button>
+          <button class="quiet" disabled={busy || selectedCount === 0} onclick={() => (choices = clearSelection(choices))}>{t('route_sync_clear')}</button>
+        </div>
+      {/if}
       {#if sections.withdrawn.length}
         <section class="impact warning" aria-labelledby="sync-withdrawn">
-          <h3 id="sync-withdrawn">{t('route_sync_section_withdrawn')} <span>{sections.withdrawn.length}</span></h3>
+          <h3 id="sync-withdrawn"><TriangleAlert size={15} aria-hidden="true" />{t('route_sync_section_withdrawn')} <span>{sections.withdrawn.length}</span></h3>
           <p class="help">{t('route_sync_withdrawn_help')}</p>
-          <ul>{#each sections.withdrawn as item (item.network)}{@render row(item, 'withdrawn')}{/each}</ul>
+          <ul>{#each sections.withdrawn as item (item.network)}{@render row(item)}{/each}</ul>
         </section>
       {/if}
       {#if sections.added.length}
         <section class="impact" aria-labelledby="sync-new">
           <h3 id="sync-new">{t('route_sync_section_new')} <span>{sections.added.length}</span></h3>
-          <ul>{#each sections.added as item (item.network)}{@render row(item, 'new')}{/each}</ul>
+          <ul>{#each sections.added as item (item.network)}{@render row(item)}{/each}</ul>
         </section>
       {/if}
       {#if sections.domains.length}
         <section class="impact" aria-labelledby="sync-domains">
           <h3 id="sync-domains">{t('route_sync_section_domains')} <span>{sections.domains.length}</span></h3>
           <p class="help">{t('route_sync_domains_help')}</p>
-          <ul>{#each sections.domains as item (item.network)}{@render row(item, 'new')}{/each}</ul>
+          <ul>{#each sections.domains as item (item.network)}{@render row(item)}{/each}</ul>
         </section>
       {/if}
-      {#if sections.unchanged.length}
-        <details>
-          <summary>{t('route_sync_section_unchanged')} <span>{sections.unchanged.length}</span></summary>
-          <ul class="plain">{#each sections.unchanged as item (item.network)}<li><code>{item.network}</code>{#if item.covered_by}<small>{t('route_sync_inside', { network: item.covered_by })}</small>{/if}</li>{/each}</ul>
-        </details>
-      {/if}
     {/if}
 
-    {#if sections.manual.length}
-      <details>
-        <summary>{t('route_group_manual')} <span>{sections.manual.length}</span></summary>
-        <p class="help">{t('route_sync_manual_help')}</p>
-        <ul class="plain">
-          {#each sections.manual as entry (`${entry.route.kind}:${entry.route.value}`)}
-            <li>
-              <code>{entry.route.value}</code>
-              {#if entry.offered}<small>{t('route_sync_also_offered')}</small>{:else if entry.unoffered}<small>{t('route_sync_not_offered')}</small>{/if}
-              {#if entry.manageable}
-                <button disabled={busy || !review.expected_revision} title={t('route_manage_help')} aria-label={rowActionLabel('manage', entry.manageable)} onclick={() => entry.manageable && changeOrigin(entry.manageable, 'vpn')}>{t('route_sync_manage')}</button>
-              {/if}
-            </li>
-          {/each}
-        </ul>
-      </details>
-    {/if}
-
-    {#if sections.ignored.length}
-      <details>
-        <summary>{t('route_sync_section_ignored')} <span>{sections.ignored.length}</span></summary>
-        <p class="help">{t('route_sync_ignored_help')}</p>
-        <ul class="plain">
-          {#each sections.ignored as network (network)}
-            <li><code>{network}</code><button disabled={busy} aria-label={rowActionLabel('suggest_again', network)} onclick={() => restoreIgnored([network])}>{t('route_sync_suggest_again')}</button></li>
-          {/each}
-        </ul>
-        {#if sections.ignored.length > 1}<button class="restore-all" disabled={busy} onclick={() => restoreIgnored(null)}>{t('route_sync_suggest_all_again')}</button>{/if}
-      </details>
+    {#if (stage === 'review' && sections.unchanged.length) || sections.manual.length || sections.ignored.length}
+      <!-- Nothing to decide here: one quiet, collapsed group below the proposals. -->
+      <div class="reference">
+        {#if stage === 'review' && sections.unchanged.length}
+          <details>
+            <summary><ChevronRight size={15} aria-hidden="true" />{t('route_sync_section_unchanged')} <span>{sections.unchanged.length}</span></summary>
+            <ul class="networks">{#each sections.unchanged as item (item.network)}<li><code>{item.network}</code>{#if item.covered_by}<small>{t('route_sync_inside', { network: item.covered_by })}</small>{/if}</li>{/each}</ul>
+          </details>
+        {/if}
+        {#if sections.manual.length}
+          <details>
+            <summary>
+              <ChevronRight size={15} aria-hidden="true" />{t('route_group_manual')} <span>{sections.manual.length}</span>
+              {#if manualOffered}<small>{formatPlural(manualOffered, { one: 'route_sync_manual_offered_one', other: 'route_sync_manual_offered_other' })}</small>{/if}
+            </summary>
+            <p class="help">{t('route_sync_manual_help')}</p>
+            {#if manageable.length > 1}
+              <div class="manage-all">
+                <p>{t('route_sync_manage_all_help', { count: formatNumber(manageable.length) })}</p>
+                <button class="button secondary" disabled={busy || !review.expected_revision} onclick={manageAll}>{t('route_sync_manage_all', { count: formatNumber(manageable.length) })}</button>
+              </div>
+            {/if}
+            <ul class="plain">
+              {#each sections.manual as entry (`${entry.route.kind}:${entry.route.value}`)}
+                <li>
+                  <code>{entry.route.value}</code>
+                  {#if entry.offered}<small>{t('route_sync_also_offered')}</small>{:else if entry.unoffered}<small>{t('route_sync_not_offered')}</small>{/if}
+                  {#if entry.manageable}
+                    <button class="quiet" disabled={busy || !review.expected_revision} title={t('route_manage_help')} aria-label={rowActionLabel('manage', entry.manageable)} onclick={() => entry.manageable && changeOrigin(entry.manageable, 'vpn')}>{t('route_sync_manage')}</button>
+                  {/if}
+                </li>
+              {/each}
+            </ul>
+          </details>
+        {/if}
+        {#if sections.ignored.length}
+          <details>
+            <summary><ChevronRight size={15} aria-hidden="true" />{t('route_sync_section_ignored')} <span>{sections.ignored.length}</span></summary>
+            <p class="help">{t('route_sync_ignored_help')}</p>
+            <ul class="plain">
+              {#each sections.ignored as network (network)}
+                <li><code>{network}</code><button class="quiet" disabled={busy} aria-label={rowActionLabel('suggest_again', network)} onclick={() => restoreIgnored([network])}>{t('route_sync_suggest_again')}</button></li>
+              {/each}
+            </ul>
+            {#if sections.ignored.length > 1}<button class="quiet restore-all" disabled={busy} onclick={() => restoreIgnored(null)}>{t('route_sync_suggest_all_again')}</button>{/if}
+          </details>
+        {/if}
+      </div>
     {/if}
   {/if}
   {#if notice}<p class="notice" role="status">{notice}</p>{/if}
@@ -427,26 +455,26 @@
       <button class="button" disabled={busy || !applyReview.provider_ready} onclick={() => applyReview && onapply?.(applyReview)}>{applyLabel(applyReview)}</button>
     {/if}
   {:else}
-    {#if stage === 'review' && actionableRows.length}
-      <button class="button secondary bulk" disabled={busy} onclick={() => (choices = selectAll(review?.rows ?? [], choices))}>{t('route_sync_select_all')}</button>
-      <button class="button secondary bulk" disabled={busy} onclick={() => (choices = clearSelection(choices))}>{t('route_sync_clear')}</button>
-    {/if}
-    <span class="spacer"></span>
-    <!-- Always present: the wizard's wait must never leave the operator without a way out. -->
-    <button class="button secondary" disabled={busy} onclick={close}>{dismissLabel()}</button>
-    {#if (stage === 'full_tunnel' || stage === 'empty') && onresourcesetup}
-      <button class="button" disabled={busy} onclick={onresourcesetup}>{t('route_sync_resource_setup')}</button>
-    {/if}
-    {#if stage === 'review'}
-      {#if markReviewedBlocked}<p class="blocked-help" id={blockedHelpId}>{t('route_sync_mark_reviewed_blocked')}</p>{/if}
-      <button
-        class="button secondary"
-        disabled={busy || !markReviewedAllowed}
-        aria-describedby={markReviewedBlocked ? blockedHelpId : undefined}
-        onclick={markReviewed}
-      >{t('route_sync_mark_reviewed')}</button>
-      <button class="button" disabled={busy || !canSaveReview(review)} onclick={save}>{t('route_sync_save')}</button>
-    {/if}
+    {#if stage === 'review' && markReviewedBlocked}<p class="blocked-help" id={blockedHelpId}>{t('route_sync_mark_reviewed_blocked')}</p>{/if}
+    <div class="outcome" aria-live="polite">
+      {#if stage === 'review' && hasProposals && summary}<strong>{summary.changes}</strong><span>{summary.manual}</span>{/if}
+    </div>
+    <div class="buttons">
+      <!-- Always present: the wizard's wait must never leave the operator without a way out. -->
+      <button class="button secondary" disabled={busy} onclick={close}>{dismissLabel()}</button>
+      {#if (stage === 'full_tunnel' || stage === 'empty') && onresourcesetup}
+        <button class="button" disabled={busy} onclick={onresourcesetup}>{t('route_sync_resource_setup')}</button>
+      {/if}
+      {#if stage === 'review'}
+        <button
+          class="button secondary"
+          disabled={busy || !markReviewedAllowed}
+          aria-describedby={markReviewedBlocked ? blockedHelpId : undefined}
+          onclick={markReviewed}
+        >{t('route_sync_mark_reviewed')}</button>
+        {#if hasProposals}<button class="button" disabled={busy || !canSaveReview(review)} onclick={save}>{t('route_sync_save')}</button>{/if}
+      {/if}
+    </div>
   {/if}
 {/snippet}
 
@@ -461,7 +489,7 @@
       <header>
         <div>
           <h2 id="route-sync-title">{t('route_sync_title')}</h2>
-          <p class="connection">{connection}</p>
+          <p class="connection">{connection}{#if !loading && review && !saved && !savedWithoutActivation}<span class="offer">{offerLine()}</span>{/if}</p>
         </div>
         <button class="icon-button" aria-label={t('confirmation_close')} disabled={busy} onclick={close}><X size={16} /></button>
       </header>
@@ -475,49 +503,72 @@
   .scrim { position: fixed; inset: 0; z-index: 80; display: grid; place-items: center; padding: 1rem; }
   .route-sync { width: min(46rem, 100%); }
   header { display: flex; align-items: flex-start; justify-content: space-between; gap: 0.75rem; }
-  .connection { margin: 0.3rem 0 0; color: var(--ink2); font-size: 0.84rem; overflow-wrap: anywhere; }
+  .connection { display: flex; flex-wrap: wrap; gap: 0.15rem 0.75rem; align-items: baseline; margin: 0.3rem 0 0; color: var(--ink2); font-size: 0.84rem; overflow-wrap: anywhere; }
+  .offer { margin: 0; color: var(--ink3); font-size: 0.78rem; }
   .body, .embedded { display: grid; align-content: start; gap: 0.8rem; }
-  footer, .embedded-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+  /* Outranks the shared dialog body padding in styles.css. */
+  .dialog.route-sync > .body.body { padding-top: 0.25rem; }
+  footer, .embedded-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem 1rem; }
   .embedded-actions { padding-top: 0.75rem; border-top: 1px solid var(--line); }
   .spacer { flex: 1; }
-  .bulk { min-height: 2rem; padding-block: 0.3rem; font-size: 0.78rem; }
-  .offer-meta { display: flex; flex-wrap: wrap; gap: 0.35rem 1rem; color: var(--ink3); font-size: 0.78rem; }
-  .summary-line { margin: 0; padding: 0.7rem 0.85rem; border-radius: 9px; color: var(--ink); background: var(--sunk); font-size: 0.86rem; }
-  .summary-line strong { font-weight: 500; }
+  .outcome { display: grid; flex: 1 1 14rem; gap: 0.1rem; font-size: 0.84rem; line-height: 1.4; }
+  .outcome strong { color: var(--ink); font-weight: 500; }
+  .outcome span { color: var(--ink3); font-size: 0.76rem; }
+  .buttons { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0.5rem; margin-left: auto; }
   .state { margin: 0; color: var(--ink2); font-size: 0.84rem; line-height: 1.5; }
   .waiting { display: flex; align-items: center; gap: 0.6rem; }
+  .up-to-date { display: flex; align-items: center; gap: 0.5rem; }
+  .up-to-date :global(svg) { flex: 0 0 auto; color: var(--ok); }
   .spinner { width: 0.9rem; height: 0.9rem; flex: 0 0 auto; border: 2px solid var(--line2); border-top-color: var(--acc); border-radius: 50%; animation: spin 0.85s linear infinite; }
-  .impact { padding: 0.8rem; border: 1px solid var(--line); border-radius: 10px; }
+  .quiet { flex: 0 0 auto; min-height: 1.75rem; padding: 0.2rem 0.5rem; border: 0; border-radius: 7px; color: var(--acc); background: transparent; font-size: 0.78rem; }
+  .quiet:hover:not(:disabled) { color: var(--ink); background: var(--sunk); }
+  .selection-bar { display: flex; align-items: center; gap: 0.25rem; color: var(--ink2); font-size: 0.8rem; font-variant-numeric: tabular-nums; }
+  .selection-bar span { flex: 1; }
+  .impact, .reference { border: 1px solid var(--line); border-radius: 10px; }
+  .impact { padding-top: 0.8rem; border-color: var(--line2); }
   .impact.warning { border-color: color-mix(in srgb, var(--warn) 40%, var(--line)); }
   .impact.warning h3 { color: var(--warn); }
+  .impact.warning h3 :global(svg) { align-self: center; }
+  .impact > h3, .impact > .help { padding-inline: 0.9rem; }
   h3 { display: flex; align-items: baseline; gap: 0.45rem; margin: 0; font-size: 0.9rem; font-weight: 500; }
   h3 span, summary span { color: var(--ink3); font-variant-numeric: tabular-nums; font-weight: 400; }
-  .help { margin: 0.4rem 0 0; color: var(--ink2); font-size: 0.78rem; line-height: 1.5; }
-  ul { display: grid; gap: 0.3rem; margin: 0.55rem 0 0; padding: 0; list-style: none; }
-  .sync-row { display: grid; grid-template-columns: minmax(0, auto) minmax(0, 1fr) auto; align-items: center; gap: 0.6rem; padding: 0.35rem 0.25rem; border-radius: 8px; }
+  .help { margin: 0.3rem 0 0; color: var(--ink2); font-size: 0.78rem; line-height: 1.5; }
+  ul { display: grid; margin: 0.6rem 0 0; padding: 0; list-style: none; }
+  .sync-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0 0.5rem; padding-right: 0.5rem; border-top: 1px solid var(--line); }
+  .sync-row:last-child { border-radius: 0 0 9px 9px; }
   .sync-row:hover { background: var(--sunk); }
   .sync-row.ignored code { color: var(--ink3); text-decoration: line-through; }
-  .check { display: flex; align-items: center; gap: 0.55rem; margin: 0; }
-  .check input { width: 1rem; min-height: 1rem; }
+  /* The label fills the row, so the whole row toggles its checkbox. */
+  .check { display: flex; flex: 1 1 12rem; min-width: 0; min-height: 2.75rem; align-items: center; gap: 0.7rem; margin: 0; padding: 0.45rem 0 0.45rem 0.9rem; cursor: pointer; }
+  .check:has(input:disabled) { cursor: default; }
+  .row-text { display: flex; flex-wrap: wrap; min-width: 0; align-items: center; gap: 0.3rem 0.6rem; }
   code { color: var(--ink); font-size: 0.82rem; overflow-wrap: anywhere; }
-  .chips { display: flex; flex-wrap: wrap; gap: 0.3rem; }
   .chip { padding: 0.08rem 0.45rem; border: 1px solid var(--line); border-radius: 999px; color: var(--ink2); background: var(--paper); font-size: 0.7rem; }
   .chip.warning { border-color: color-mix(in srgb, var(--warn) 45%, var(--line)); color: var(--warn); }
-  .row-actions { display: flex; justify-content: flex-end; }
-  .menu-item { display: flex; min-height: 2rem; align-items: center; gap: 0.7rem; padding: 0.45rem 0.7rem; border: 0; border-radius: 8px; color: var(--ink); background: transparent; font-size: 0.82rem; text-align: left; }
-  .menu-item:hover:not(:disabled), .menu-item:focus-visible { background: var(--sunk); }
-  .menu-item:focus-visible { outline: 2px solid var(--acc); outline-offset: -2px; }
-  .menu-item:disabled { color: var(--ink3); }
-  .menu-item :global(svg) { flex: 0 0 auto; align-self: flex-start; margin-top: 0.1rem; }
-  .item-text { display: grid; min-width: 0; gap: 0.15rem; }
-  .item-text small { color: var(--ink3); font-size: 0.72rem; line-height: 1.35; white-space: normal; }
-  .plain button, .restore-all { padding: 0; border: 0; color: var(--acc); background: transparent; font-size: 0.76rem; }
-  .plain button:hover:not(:disabled), .restore-all:hover:not(:disabled) { color: var(--ink); }
-  details { padding: 0.65rem 0.8rem; border: 1px solid var(--line); border-radius: 10px; }
-  summary { display: flex; align-items: baseline; gap: 0.45rem; color: var(--ink); font-size: 0.86rem; font-weight: 500; cursor: pointer; }
-  .plain li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.35rem 0.75rem; }
-  .plain small { color: var(--ink3); font-size: 0.72rem; }
-  .restore-all { margin-top: 0.55rem; }
+  .row-actions { display: flex; align-items: center; justify-content: flex-end; gap: 0.25rem; margin-left: auto; }
+  details + details { border-top: 1px solid var(--line); }
+  details[open] { padding-bottom: 0.8rem; }
+  details > :not(summary) { margin-inline: 2.2rem 0.9rem; }
+  summary { display: flex; flex-wrap: wrap; align-items: center; gap: 0.2rem 0.45rem; padding: 0.7rem 0.9rem 0.7rem 0.75rem; border-radius: 9px; color: var(--ink2); font-size: 0.84rem; list-style: none; cursor: pointer; }
+  summary::-webkit-details-marker { display: none; }
+  summary:hover, details[open] > summary { color: var(--ink); }
+  summary:focus-visible { outline: 2px solid var(--acc); outline-offset: -2px; }
+  summary :global(svg) { flex: 0 0 auto; color: var(--ink3); transition: transform 0.15s ease; }
+  details[open] > summary :global(svg) { transform: rotate(90deg); }
+  summary small { margin-left: auto; font-size: 0.74rem; }
+  details > .help { margin: 0 0.9rem 0 2.2rem; }
+  details > ul { margin-top: 0.4rem; }
+  .networks { grid-template-columns: repeat(auto-fill, minmax(10rem, 1fr)); gap: 0.35rem 1rem; }
+  .networks li { display: grid; align-content: start; }
+  .plain li { display: flex; flex-wrap: wrap; min-height: 2rem; align-items: center; gap: 0.1rem 0.75rem; }
+  .plain li + li { border-top: 1px solid var(--line); }
+  .plain code { min-width: 9.5rem; }
+  .plain small, .networks small { color: var(--ink3); font-size: 0.74rem; }
+  .plain .quiet { margin: 0 -0.5rem 0 auto; }
+  .manage-all { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem 1rem; margin-top: 0.6rem; padding: 0.65rem 0.8rem; border-radius: 8px; background: var(--sunk); }
+  .manage-all p { flex: 1 1 16rem; margin: 0; color: var(--ink2); font-size: 0.78rem; line-height: 1.45; }
+  .manage-all .button { min-height: 2rem; padding-block: 0.3rem; font-size: 0.78rem; }
+  details > .restore-all { margin: 0.4rem 0 0 1.7rem; }
   .saved { display: grid; gap: 0.45rem; }
   .saved strong { color: var(--ok); font-size: 0.92rem; font-weight: 500; }
   .saved p, .saved li { margin: 0; color: var(--ink2); font-size: 0.82rem; line-height: 1.5; }
@@ -525,10 +576,9 @@
   .warning-text { color: var(--warn); }
   .notice { margin: 0; padding: 0.65rem 0.8rem; border-radius: 8px; color: var(--ink2); background: var(--sunk); font-size: 0.8rem; }
   .failure { margin: 0; color: var(--danger); font-size: 0.8rem; }
-  .blocked-help { flex-basis: 100%; order: -1; margin: 0; color: var(--ink2); font-size: 0.76rem; line-height: 1.45; }
-  .transfer-confirm { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; padding: 0.55rem 0.65rem; border-radius: 8px; background: var(--sunk); }
+  .blocked-help { flex-basis: 100%; margin: 0; color: var(--ink2); font-size: 0.76rem; line-height: 1.45; }
+  .transfer-confirm { flex-basis: 100%; margin: 0 0.4rem 0.6rem 0.9rem; display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; padding: 0.55rem 0.65rem; border-radius: 8px; background: var(--sunk); }
   .transfer-confirm p { flex-basis: 100%; margin: 0; color: var(--ink2); font-size: 0.78rem; line-height: 1.45; }
   .link-button { padding: 0; border: 0; color: var(--acc); background: transparent; font-size: inherit; }
   @media (prefers-reduced-motion: reduce) { .spinner { animation: none; } }
-  @media (max-width: 640px) { .sync-row { grid-template-columns: 1fr auto; } .chips { grid-column: 1 / -1; grid-row: 2; } }
 </style>

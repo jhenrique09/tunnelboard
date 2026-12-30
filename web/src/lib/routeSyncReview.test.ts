@@ -12,11 +12,12 @@ import {
   clearSelection,
   defaultChoices,
   isStaleReview,
+  manageRoutes,
   mergeChoices,
   offerStage,
   offersNetworkImport,
   reviewSections,
-  reviewSummaryLine,
+  reviewSummary,
   rowActionLabel,
   rowCheckboxLabel,
   savePayload,
@@ -105,23 +106,26 @@ describe('route update review', () => {
     applyLocale('en');
     const current = review(rows);
 
-    expect(reviewSummaryLine(current, defaultChoices(rows))).toBe(
-      '+3 from VPN, −1 from VPN · 5 routes added by you are not changed'
-    );
-    expect(reviewSummaryLine(current, clearSelection(defaultChoices(rows)))).toBe(
-      'No changes to routes from the VPN · 5 routes added by you are not changed'
-    );
-    expect(reviewSummaryLine(review(rows, { manual_count: 1 }), defaultChoices(rows))).toContain(
+    expect(reviewSummary(current, defaultChoices(rows))).toEqual({
+      changes: '3 routes will be added, 1 route will be removed',
+      manual: '5 routes added by you are not changed'
+    });
+    expect(reviewSummary(current, clearSelection(defaultChoices(rows)))).toEqual({
+      changes: 'No routes will change',
+      manual: '5 routes added by you are not changed'
+    });
+    expect(reviewSummary(review(rows, { manual_count: 1 }), defaultChoices(rows)).manual).toBe(
       '1 route added by you is not changed'
     );
-    expect(reviewSummaryLine(review(rows, { manual_count: 0, manual_routes: [] }), defaultChoices(rows))).toContain(
+    expect(reviewSummary(review(rows, { manual_count: 0, manual_routes: [] }), defaultChoices(rows)).manual).toBe(
       'No routes added by you'
     );
 
     applyLocale('pt-BR');
-    expect(reviewSummaryLine(current, defaultChoices(rows))).toBe(
-      '+3 da VPN, −1 da VPN · 5 rotas adicionadas por você não são alteradas'
-    );
+    expect(reviewSummary(current, defaultChoices(rows))).toEqual({
+      changes: '3 rotas serão adicionadas, 1 rota será removida',
+      manual: '5 rotas adicionadas por você não são alteradas'
+    });
     applyLocale('en');
   });
 
@@ -354,6 +358,37 @@ describe('saving and transferring', () => {
 
     await transferConflictToVpn(client as never, 'customer-a', row('*.corp.example.com', 'new_conflict'));
     expect(client.addRoute).toHaveBeenLastCalledWith('customer-a', { kind: 'domain', value: '*.corp.example.com', transfer: true });
+  });
+});
+
+describe('handing several routes to the VPN', () => {
+  it('chains the revisions and reports each step', async () => {
+    const setRouteOrigin = vi.fn()
+      .mockResolvedValueOnce({ expected_revision: 'r2' })
+      .mockResolvedValueOnce({ expected_revision: 'r3' });
+    const onstep = vi.fn();
+
+    await manageRoutes({ setRouteOrigin } as never, 'customer-a', ['10.10.0.0/16', '10.11.0.0/16'], 'r1', onstep);
+
+    expect(setRouteOrigin.mock.calls).toEqual([
+      ['customer-a', '10.10.0.0/16', 'vpn', 'r1'],
+      ['customer-a', '10.11.0.0/16', 'vpn', 'r2']
+    ]);
+    expect(onstep.mock.calls.map(([next]) => next.expected_revision)).toEqual(['r2', 'r3']);
+  });
+
+  it('stops at a failure and keeps what was already handed over', async () => {
+    const setRouteOrigin = vi.fn()
+      .mockResolvedValueOnce({ expected_revision: 'r2' })
+      .mockRejectedValueOnce(new Error('stale'));
+    const onstep = vi.fn();
+
+    await expect(
+      manageRoutes({ setRouteOrigin } as never, 'customer-a', ['10.10.0.0/16', '10.11.0.0/16', '10.12.0.0/16'], 'r1', onstep)
+    ).rejects.toThrow('stale');
+
+    expect(setRouteOrigin).toHaveBeenCalledTimes(2);
+    expect(onstep).toHaveBeenCalledTimes(1);
   });
 });
 
