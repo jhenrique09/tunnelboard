@@ -285,6 +285,7 @@ class OfferClassification:
     pool: tuple[Network, ...] = ()
     infrastructure: tuple[Network, ...] = ()
     full_tunnel: bool = False
+    domains: tuple[str, ...] = ()
     networks: tuple[Network, ...] = field(init=False)
     covered: tuple[Network, ...] = field(init=False)
     sha256: str = field(init=False)
@@ -296,7 +297,9 @@ class OfferClassification:
         object.__setattr__(
             self,
             "sha256",
-            offered_routes_fingerprint(self.offered, self.pool, self.full_tunnel),
+            offered_routes_fingerprint(
+                self.offered, self.pool, self.full_tunnel, self.domains
+            ),
         )
 
     @property
@@ -384,6 +387,7 @@ def classify_routes(
     routes: Iterable[Network],
     addresses: InterfaceAddresses = InterfaceAddresses(),
     infrastructure: Iterable[Network] = (),
+    domains: Iterable[str] = (),
 ) -> OfferClassification:
     """Classify tunnel routes. Metrics, gateways, and duplicates are already gone."""
     present = set(routes)
@@ -425,6 +429,7 @@ def classify_routes(
         pool=_sorted(pool)[:MAX_POOL_NETWORKS],
         infrastructure=_sorted(infrastructure_found)[:MAX_INFRASTRUCTURE_NETWORKS],
         full_tunnel=bool(full_tunnel_routes),
+        domains=tuple(sorted(set(domains))),
     )
 
 
@@ -470,6 +475,7 @@ def build_document(
         covered=covered_listed[:MAX_OFFERED_NETWORKS],
         pool=classification.pool,
         infrastructure=classification.infrastructure,
+        domains=classification.domains,
     )
 
 
@@ -533,6 +539,7 @@ class OfferedRouteMonitor:
         healthy: bool,
         running: bool = True,
         infrastructure: Iterable[Network] = (),
+        domains: Iterable[str] = (),
     ) -> OfferedRoutesDocument:
         """Record one read and return the document the agent now serves.
 
@@ -552,7 +559,7 @@ class OfferedRouteMonitor:
             addresses = self._read_addresses(interface)
         except OSError:
             return self.mark_unavailable()
-        classification = classify_routes(routes, addresses, infrastructure)
+        classification = classify_routes(routes, addresses, infrastructure, domains)
         if self._candidate is None or self._candidate.key != classification.key:
             self._candidate = classification
             self._candidate_since = now

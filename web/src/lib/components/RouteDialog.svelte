@@ -361,12 +361,12 @@
                           <button class="menu-item" role="menuitem" tabindex="-1" disabled={busy} onclick={() => changeOrigin(route, 'manual')}>
                             <Pin size={15} /> <span class="item-text">{t('route_keep_action')}<small>{t('route_keep_help')}</small></span>
                           </button>
-                        {:else if route.kind === 'network' && manageable.has(route.value)}
+                        {:else if route.kind !== 'ip' && manageable.has(route.value)}
                           <button class="menu-item" role="menuitem" tabindex="-1" disabled={busy} onclick={() => changeOrigin(route, 'vpn')}>
                             <RefreshCw size={15} /> <span class="item-text">{t('route_manage_action')}<small>{t('route_manage_help')}</small></span>
                           </button>
                         {/if}
-                        {#if isVpnRoute(route) || (route.kind === 'network' && manageable.has(route.value))}
+                        {#if isVpnRoute(route) || (route.kind !== 'ip' && manageable.has(route.value))}
                           <div class="menu-separator" role="separator"></div>
                         {/if}
                         <button class="menu-item danger-item" role="menuitem" tabindex="-1" disabled={busy} onclick={() => (routeToRemove = route)}>

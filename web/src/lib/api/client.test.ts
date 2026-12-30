@@ -130,6 +130,15 @@ describe('TunnelBoardClient', () => {
     });
   });
 
+  it('asks which connection knows a name behind the typed transport', async () => {
+    const transport = new RecordingTransport();
+    await new TunnelBoardClient(transport).lookupName('intranet.corp.example.com');
+    expect(transport.calls[0]).toMatchObject({
+      path: '/api/v1/name-lookup',
+      init: { method: 'POST', body: JSON.stringify({ address: 'intranet.corp.example.com' }) }
+    });
+  });
+
   it('keeps route mutations behind the transport abstraction', async () => {
     const transport = new RecordingTransport();
     const client = new TunnelBoardClient(transport);

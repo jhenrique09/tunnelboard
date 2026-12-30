@@ -42,7 +42,7 @@ from tunnelboard_tunnel_contract import (
 
 from .agent import DriverAgent
 from .control import ControlError, request
-from .dns_hook import reset_resolver, runtime_resolver
+from .dns_hook import reset_resolver, runtime_resolver, tunnel_domains
 from .registry import RegistryError, resolve, sole
 
 
@@ -166,6 +166,7 @@ async def serve(config_path: Path) -> int:
         plugin_class,
         resolver_reset=functools.partial(reset_resolver, server=resolver),
         runtime_resolver=resolver,
+        tunnel_domains=tunnel_domains,
     )
     loop = asyncio.get_running_loop()
     for number in (signal.SIGTERM, signal.SIGINT):

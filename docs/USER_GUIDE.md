@@ -122,9 +122,21 @@ revisions; restoring one creates a pending change, which you then apply.
 Two connections cannot own the same network. TunnelBoard rejects an ambiguous overlap instead
 of guessing.
 
-When a VPN offers its own networks, TunnelBoard shows them for review. It never changes a
-route you added yourself. [Configuration](CONFIGURATION.md#networks-offered-by-the-vpn) has
+When a VPN offers its own networks and domains, TunnelBoard shows them for review. It never
+changes a route you added yourself. [Configuration](CONFIGURATION.md#networks-offered-by-the-vpn) has
 the details.
+
+### An internal address does not open
+
+Usually there is nothing to do: once a connection's networks are saved and applied,
+TunnelBoard asks your VPNs for any name the internet does not know. It uses the answer only
+when exactly one connection proves it. It does not reach every computer:
+[Configuration](CONFIGURATION.md#names-only-a-vpn-knows) lists the limits.
+
+If an address still does not open, choose **Find the VPN for an address** in the application
+menu and enter it. TunnelBoard asks each running connection, tells you which one knows it, and
+adds the route for you: everything under that domain, or only that name. Then choose **Apply
+routes**.
 
 ## Check a destination
 

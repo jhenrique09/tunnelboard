@@ -31,6 +31,7 @@ export interface DialogHandlers {
   routingRevisionRestored: () => void;
   routeSaved: () => void | Promise<void>;
   applyRoutesFromOverlaps: () => void;
+  applyPendingRoutes: () => void;
   diagnosticAction: (action: DestinationDiagnosticAction, result: DestinationDiagnosis) => void;
   removeVpn: (vpn: VpnSummary, confirmation: string) => void;
   saveOrganization: (vpn: VpnSummary, favorite: boolean, group: string | null) => void;
@@ -61,6 +62,7 @@ export class DialogState {
   /** The review dialog is open and its content is still being read. */
   routeReviewLoading = $state(false);
   routingHistoryOpen = $state(false);
+  nameLookupOpen = $state(false);
   vpnToRemove = $state<VpnSummary | null>(null);
   vpnToConfigure = $state<VpnSummary | null>(null);
   vpnToOrganize = $state<VpnSummary | null>(null);
@@ -119,6 +121,7 @@ export class DialogState {
         this.routeReview ||
         this.routeReviewLoading ||
         this.routingHistoryOpen ||
+        this.nameLookupOpen ||
         this.vpnToRemove ||
         this.vpnToConfigure ||
         this.vpnToOrganize ||

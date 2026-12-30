@@ -12,7 +12,7 @@ import socket
 import sys
 import threading
 import time
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Literal, Mapping, Protocol, Sequence
@@ -156,6 +156,7 @@ class DnsProbeResult:
 @dataclass(frozen=True)
 class HostDnsResult:
     address_count: int
+    addresses: tuple[str, ...] = ()
 
 
 class HostConnection(Protocol):
@@ -417,7 +418,8 @@ class DefaultHostProbe:
             raise error
         answers = outcome.get("answers") or []
         addresses = {answer[4][0] for answer in answers if answer[4]}
-        return HostDnsResult(min(len(addresses), 32))
+        bounded = tuple(sorted(addresses))[:32]
+        return HostDnsResult(len(bounded), bounded)
 
     def tcp(self, host: str, port: int, timeout: float) -> HostConnection:
         try:
@@ -598,6 +600,9 @@ class DestinationDiagnosticService:
 
         ownership = self.route_intent.inspect(settings, destination)
         owner = ownership.client
+        routed_address: str | None = None
+        if owner is None and not destination.host_is_address:
+            owner, routed_address = self._owner_by_address(settings, destination, deadline)
         if owner is None:
             action = DiagnosticAction(
                 "open_route_editor",
@@ -741,6 +746,16 @@ class DestinationDiagnosticService:
                     controller = self.observed_path.correlate(
                         settings, destination, owner.tag, previous, host_tcp_started_at, self._timeout(deadline)
                     )
+                    if controller.state == "missing" and routed_address is not None:
+                        # Routed by its network, the connection is recorded by address.
+                        controller = self.observed_path.correlate(
+                            settings,
+                            replace(destination, host=routed_address),
+                            owner.tag,
+                            previous,
+                            host_tcp_started_at,
+                            self._timeout(deadline),
+                        )
                 except (OSError, TunnelBoardError, TimeoutError):
                     controller = ControllerObservation("unavailable")
                 self._check(cancellation, deadline)
@@ -758,6 +773,25 @@ class DestinationDiagnosticService:
             stages.append(self._stage("observed_outbound", "warning", code, {}, "observed", controller_started, DiagnosticAction("retry", owner.name)))
             outcome = "inconclusive"
         return self._result(destination, selected, owner, stages, outcome)
+
+    def _owner_by_address(
+        self, settings: Settings, destination: DestinationSpec, deadline: float
+    ) -> tuple[Client | None, str | None]:
+        """The connection whose saved networks hold a name no saved domain claims.
+
+        That is how a name found through a VPN's own DNS is routed.
+        """
+        try:
+            addresses = self.host.dns(destination.host, self._timeout(deadline)).addresses
+        except (OSError, TunnelBoardError, TimeoutError):
+            return None, None
+        for value in addresses:
+            owner = self.route_intent.inspect(
+                settings, DestinationSpec("ip", value, None, None, value)
+            ).client
+            if owner is not None:
+                return owner, value
+        return None, None
 
     def _timeout(self, deadline: float) -> float:
         remaining = deadline - self.clock()

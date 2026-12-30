@@ -57,6 +57,15 @@ MAX_OFFERED_NETWORKS = 512
 MAX_POOL_NETWORKS = 2
 MAX_INFRASTRUCTURE_NETWORKS = 64
 MAX_CIDR_LENGTH = 43
+MAX_OFFERED_DOMAINS = 64
+MAX_DOMAIN_LENGTH = 253
+
+# The address, inside every driver container, at which the agent answers DNS with
+# the resolvers the tunnel itself supplied. It is a documentation address (RFC 5737),
+# so it is never a destination a VPN routes, and it is reachable only through the
+# driver's own SOCKS5 endpoint, on TCP port 53.
+TUNNEL_DNS_ADDRESS = "192.0.2.53"
+TUNNEL_DNS_PORT = 53
 
 
 class ContractError(ValueError):
@@ -155,19 +164,72 @@ def network_sort_key(network: Network) -> tuple[int, int, int]:
     return (network.version, int(network.network_address), network.prefixlen)
 
 
+_DOMAIN_LABEL_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
+# Second-level labels registries sell names under, as in `com.br` or `co.uk`. A
+# gateway that names one of them would claim every site registered below it.
+_REGISTRY_LABELS = frozenset(
+    {"ac", "co", "com", "edu", "gob", "gov", "gouv", "mil", "net", "ne", "nom", "or", "org"}
+)
+_UNUSABLE_TOP_LEVELS = frozenset({"arpa", "invalid", "localhost", "onion"})
+
+
+def is_registry_suffix(domain: str) -> bool:
+    """Whether names are registered directly under `domain`, so it names no owner."""
+    labels = domain.split(".")
+    return len(labels) < 2 or (
+        len(labels) == 2 and len(labels[1]) == 2 and labels[0] in _REGISTRY_LABELS
+    )
+
+
+def normalize_offered_domain(value: Any) -> str | None:
+    """One DNS suffix a gateway announced, canonical, or None when it is unusable.
+
+    Gateways spell a suffix as `corp.example.com`, `.corp.example.com`,
+    `*.corp.example.com`, or `~corp.example.com`; all of them mean the same names.
+    A suffix too broad to belong to one organization is refused.
+    """
+    if not isinstance(value, str):
+        return None
+    text = value.strip().removeprefix("~").removeprefix("*").strip(".").lower()
+    if not text:
+        return None
+    if not text.isascii():
+        try:
+            text = text.encode("idna").decode("ascii").lower()
+        except UnicodeError:
+            return None
+    labels = text.split(".")
+    if (
+        len(text) > MAX_DOMAIN_LENGTH
+        or not all(_DOMAIN_LABEL_RE.fullmatch(label) for label in labels)
+        or labels[-1].isdigit()
+        or labels[-1] in _UNUSABLE_TOP_LEVELS
+        or is_registry_suffix(text)
+    ):
+        return None
+    return text
+
+
 def offered_routes_fingerprint(
-    offered: Sequence[Network], pool: Sequence[Network], full_tunnel: bool
+    offered: Sequence[Network],
+    pool: Sequence[Network],
+    full_tunnel: bool,
+    domains: Sequence[str] = (),
 ) -> str:
     """SHA-256 of the canonical offer, computed before collapse and truncation.
 
     The agent and the host compute it identically, so a document whose lists are
-    complete can be checked against the fingerprint it claims.
+    complete can be checked against the fingerprint it claims. Domains enter it only
+    when there are any, so an offer without them keeps the fingerprint it had before
+    drivers reported them.
     """
-    document = {
+    document: dict[str, Any] = {
         "full_tunnel": bool(full_tunnel),
         "offered": [str(item) for item in sorted(set(offered), key=network_sort_key)],
         "pool": [str(item) for item in sorted(set(pool), key=network_sort_key)],
     }
+    if domains:
+        document["domains"] = sorted(set(domains))
     canonical = json.dumps(document, separators=(",", ":"), sort_keys=True)
     return hashlib.sha256(canonical.encode("ascii")).hexdigest()
 
@@ -242,6 +304,21 @@ def _require_network_list(
         ):
             raise ContractError(f"{label}[{offset}] is not a routable network")
     return networks
+
+
+def _require_domain_list(value: Any, label: str) -> tuple[str, ...]:
+    if isinstance(value, tuple):
+        value = list(value)
+    if not isinstance(value, list):
+        raise ContractError(f"{label} must be an array")
+    if len(value) > MAX_OFFERED_DOMAINS:
+        raise ContractError(f"{label} has more than {MAX_OFFERED_DOMAINS} entries")
+    for offset, item in enumerate(value):
+        if not isinstance(item, str) or normalize_offered_domain(item) != item:
+            raise ContractError(f"{label}[{offset}] is not a canonical DNS suffix")
+    if value != sorted(set(value)):
+        raise ContractError(f"{label} must be sorted and free of duplicates")
+    return tuple(value)
 
 
 @dataclass(frozen=True)
@@ -331,7 +408,8 @@ class OfferedRoutesDocument:
     `networks` holds the top-level offered networks after containment collapse,
     `covered` the offered networks contained in one of them, `pool` the tunnel's
     own address pool, and `infrastructure` the routes the driver declared as its
-    own control plane. `count` is the number of top-level networks before
+    own control plane. `domains` holds the DNS suffixes the gateway announced and is
+    absent from the document when it announced none. `count` is the number of top-level networks before
     truncation, and the fingerprint covers the complete offer.
     """
 
@@ -344,6 +422,7 @@ class OfferedRoutesDocument:
     covered: tuple[Network, ...] = ()
     pool: tuple[Network, ...] = ()
     infrastructure: tuple[Network, ...] = ()
+    domains: tuple[str, ...] = ()
     contract_version: str = CONTRACT_VERSION
 
     def __post_init__(self) -> None:
@@ -369,6 +448,9 @@ class OfferedRoutesDocument:
                     getattr(self, name), f"{label}.{name}", limit, routable=routable
                 ),
             )
+        object.__setattr__(
+            self, "domains", _require_domain_list(self.domains, f"{label}.domains")
+        )
         _require_state_consistency(
             label,
             self.state,
@@ -377,7 +459,11 @@ class OfferedRoutesDocument:
             full_tunnel=self.full_tunnel,
             truncated=self.truncated,
             lists_empty=not (
-                self.networks or self.covered or self.pool or self.infrastructure
+                self.networks
+                or self.covered
+                or self.pool
+                or self.infrastructure
+                or self.domains
             ),
         )
         if self.count < len(self.networks):
@@ -428,7 +514,10 @@ class OfferedRoutesDocument:
                 )
         if self.state is OfferedRoutesState.READY and not self.truncated:
             expected = offered_routes_fingerprint(
-                (*self.networks, *self.covered), self.pool, self.full_tunnel
+                (*self.networks, *self.covered),
+                self.pool,
+                self.full_tunnel,
+                self.domains,
             )
             if expected != self.sha256:
                 raise ContractError(f"{label}.sha256 does not match the offered networks")
@@ -454,6 +543,7 @@ class OfferedRoutesDocument:
             "covered": [str(item) for item in self.covered],
             "pool": [str(item) for item in self.pool],
             "infrastructure": [str(item) for item in self.infrastructure],
+            **({"domains": list(self.domains)} if self.domains else {}),
         }
 
     @classmethod
@@ -471,7 +561,7 @@ class OfferedRoutesDocument:
             "pool",
             "infrastructure",
         }
-        if set(data) != expected:
+        if set(data) - {"domains"} != expected:
             raise ContractError(f"{label} must contain exactly {sorted(expected)}")
         return cls(
             contract_version=_require_version(
@@ -494,6 +584,7 @@ class OfferedRoutesDocument:
                 f"{label}.infrastructure",
                 MAX_INFRASTRUCTURE_NETWORKS,
             ),
+            domains=_require_domain_list(data.get("domains", []), f"{label}.domains"),
         )
 
 

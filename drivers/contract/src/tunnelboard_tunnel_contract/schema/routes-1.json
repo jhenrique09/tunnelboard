@@ -34,7 +34,7 @@
         "null"
       ],
       "pattern": "^[0-9a-f]{64}$",
-      "description": "SHA-256 of the canonical JSON {\"full_tunnel\", \"offered\", \"pool\"}, computed over the complete offer before containment collapse and truncation."
+      "description": "SHA-256 of the canonical JSON {\"full_tunnel\", \"offered\", \"pool\"}, plus \"domains\" when there are any, computed over the complete offer before containment collapse and truncation."
     },
     "full_tunnel": {
       "type": "boolean",
@@ -84,6 +84,18 @@
         "$ref": "#/$defs/cidr"
       },
       "description": "Tunnel routes the driver declared, by exact match, as its own control plane. Diagnostic only."
+    },
+    "domains": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 64,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "maxLength": 253,
+        "pattern": "^[a-z0-9-]+(\\.[a-z0-9-]+)+$"
+      },
+      "description": "DNS suffixes the gateway announced for names behind the tunnel, sorted. Absent when it announced none. They enter the fingerprint only when present."
     }
   },
   "$defs": {

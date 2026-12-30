@@ -32,6 +32,7 @@ import type {
   RoutingHistoryPage,
   RoutingRevisionDiff,
   RouteOrigin,
+  NameLookup,
   RouteSyncMode,
   RouteSyncReview,
   RouteSyncSaveRequest,
@@ -364,6 +365,11 @@ export class TunnelBoardClient {
 
   cancelDestinationDiagnostic(client: string): Promise<{ cancelled: boolean }> {
     return this.request('cancel_destination_diagnostic', { client });
+  }
+
+  /** Ask every connection's own DNS which of them knows a name. */
+  lookupName(address: string): Promise<NameLookup> {
+    return this.request('lookup_name', { address });
   }
 
   previewFavoriteService(client: string, input: FavoriteServiceInput): Promise<FavoriteService> {

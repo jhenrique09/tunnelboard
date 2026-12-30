@@ -462,7 +462,7 @@
   </main>
 </div>
 
-<CommandPalette {dashboard} actions={connections} />
+<CommandPalette {dashboard} {dialogs} actions={connections} />
 
 <DialogHost
   {client}
@@ -477,6 +477,7 @@
     routingRevisionRestored: () => void routing.routingRevisionRestored(),
     routeSaved: () => routing.routeSaved(),
     applyRoutesFromOverlaps: () => routing.applyRoutesFromOverlaps(),
+    applyPendingRoutes: () => void routing.applyRoutes(),
     diagnosticAction: (action, result) => routing.diagnosticAction(action, result),
     removeVpn: (vpn, confirmationText) => void connections.removeVpn(vpn, confirmationText),
     saveOrganization: (vpn, favorite, group) => void organization.saveOrganization(vpn, favorite, group),

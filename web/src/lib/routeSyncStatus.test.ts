@@ -19,7 +19,7 @@ function summary(overrides: Partial<RouteSyncSummary> = {}): RouteSyncSummary {
   return {
     status: 'changes_available', severity: 'info', mode: 'notify', live: true, image_supported: true,
     checked_at: '2026-12-20T12:00:00Z', reviewed_at: null, changing: false, full_tunnel: false,
-    empty_offer: false, truncated: false, offer_count: 4, new_count: 3, withdrawn_count: 0,
+    empty_offer: false, truncated: false, offer_count: 4, domain_count: 0, new_count: 3, withdrawn_count: 0,
     counts: { new: 3, vpn_current: 1 }, connected_to_ready_seconds: 4.4, largest_offer: 12, ...overrides
   };
 }
@@ -59,16 +59,16 @@ describe('route update indicators', () => {
 
   it('puts the counts in the card mark label and warns when VPN routes were withdrawn', () => {
     locale('en');
-    expect(routeUpdateMark({ route_sync: summary() })).toEqual({ tone: 'info', label: 'Route updates: 3 new networks' });
+    expect(routeUpdateMark({ route_sync: summary() })).toEqual({ tone: 'info', label: 'Route updates: 3 new routes' });
     expect(routeUpdateMark({ route_sync: summary({ new_count: 1, withdrawn_count: 2, severity: 'warning' }) })).toEqual({
       tone: 'warning',
-      label: 'Route updates: 1 new network and 2 networks no longer offered'
+      label: 'Route updates: 1 new route and 2 routes no longer offered'
     });
     expect(routeUpdateMark({ route_sync: summary({ status: 'in_sync' }) })).toBeNull();
 
     locale('pt-BR');
     expect(routeUpdateMark({ route_sync: summary({ withdrawn_count: 1 }) })?.label).toBe(
-      'Atualizações de rotas: 3 redes novas e 1 rede não oferecida mais'
+      'Atualizações de rotas: 3 rotas novas e 1 rota não oferecida mais'
     );
     applyLocale('en');
   });

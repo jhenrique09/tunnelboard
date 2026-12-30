@@ -80,6 +80,9 @@ class StubApplication:
             "primary_action": None,
         }
 
+    def lookup_name(self, address):
+        return {"host": address, "results": []}
+
     def cancel_destination_diagnostic(self, client):
         self.destination_cancelled = client
         return {"cancelled": True}
@@ -387,6 +390,17 @@ class DesktopBridgeTestCase(unittest.TestCase):
 
         self.assertEqual(accepted["result"], {"revision": 8})
         self.assertEqual(self.application.status_after, 7)
+        self.assertFalse(refused["ok"])
+
+    def test_name_lookup_is_allowlisted_and_strict(self):
+        payload = {"address": "intranet.corp.example.com"}
+        accepted = self.bridge.invoke(
+            self.session.token, self.correlation, "lookup_name", payload
+        )
+        refused = self.bridge.invoke(
+            self.session.token, self.correlation, "lookup_name", {**payload, "client": "customer-a"}
+        )
+        self.assertEqual(accepted["result"]["host"], "intranet.corp.example.com")
         self.assertFalse(refused["ok"])
 
     def test_destination_diagnostic_and_cancellation_are_allowlisted_and_strict(self):

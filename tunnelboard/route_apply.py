@@ -14,6 +14,7 @@ from typing import Any
 from pathlib import Path
 
 from .core import (
+    VPN_LOOKUP_SERVER_PREFIX,
     Client,
     Settings,
     build_sing_box_config,
@@ -66,7 +67,10 @@ def client_config_slice(document: object, client: Client) -> dict[str, Any]:
     """The part of a sing-box configuration that belongs to one client.
 
     Everything the generator emits for a client is keyed by its outbound tag, except
-    local aliases, which share one hosts server and are matched by alias name.
+    local aliases, which share one hosts server and are matched by alias name. The
+    rules of the VPN name lookup compare every connection with the others, so they
+    are left out: an edit to one connection must not mark the rest as changed. Its
+    own lookup server and networks still are part of the slice.
     """
     tag = client.tag
     tags = {tag, client.socks_tag}
@@ -94,7 +98,10 @@ def client_config_slice(document: object, client: Client) -> dict[str, Any]:
         "dns_rules": [
             rule
             for rule in rules
-            if rule.get("server") in internal_tags
+            if (
+                rule.get("server") in internal_tags
+                and not str(rule["server"]).startswith(VPN_LOOKUP_SERVER_PREFIX)
+            )
             or (alias_names & set(rule.get("domain") or []))
         ],
         "route_rules": [

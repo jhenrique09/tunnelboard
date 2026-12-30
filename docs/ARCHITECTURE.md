@@ -141,7 +141,12 @@ networks; on Windows it compares IPv4 networks only.
 
 ### DNS
 
-Internal DNS is sent over TCP through the same client SOCKS5 outbound. Public
+Internal DNS is sent over TCP through the same client SOCKS5 outbound. The agent answers
+DNS over TCP for the reserved address `192.0.2.53:53` itself, using only the resolvers of
+its tunnel, never the container runtime's. With `sing_box.vpn_name_lookup`, the generated
+DNS rules ask public DNS first and only then these resolvers, and accept an address only
+inside the networks of the single connection that answered. See
+[Names only a VPN knows](CONFIGURATION.md#names-only-a-vpn-knows). Public
 gateway and authentication endpoints receive exact direct bootstrap rules so a
 wildcard route cannot capture the connection that must establish the tunnel.
 

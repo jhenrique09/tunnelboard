@@ -30,7 +30,13 @@ from string import Template
 from typing import Any, Callable, Iterator, Mapping, Sequence
 from urllib.parse import urlparse
 
-from tunnelboard_tunnel_contract import AuthMethod, DriverConfig, Endpoint
+from tunnelboard_tunnel_contract import (
+    TUNNEL_DNS_ADDRESS,
+    TUNNEL_DNS_PORT,
+    AuthMethod,
+    DriverConfig,
+    Endpoint,
+)
 
 from .drivers import (
     DEFAULT_DRIVER,
@@ -165,7 +171,11 @@ class ConfiguredRoute:
 
 
 ROUTE_ORIGIN_VPN = "vpn"
-"""The only accepted ``origin``: a network route managed by the connection's VPN offer."""
+"""The only accepted ``origin``: a route managed by the connection's VPN offer.
+
+A VPN offers networks and DNS suffixes, so only network routes and wildcard domain
+routes may carry it.
+"""
 
 
 @dataclass(frozen=True)
@@ -221,6 +231,8 @@ class Settings:
     clients: tuple[Client, ...]
     # Experimental: None follows the per-platform default in transport_exclusion.
     transport_endpoint_exclusion: bool | None = None
+    # Ask the connected VPNs for names public DNS does not know.
+    vpn_name_lookup: bool = True
     # Loopback address of the routing service's unavailable-destination page.
     unavailable_page: str = "127.0.0.1:9091"
     # SHA-256 of the exact bytes these settings were parsed from.
@@ -590,6 +602,9 @@ def _parse_settings(source: Path, content: bytes) -> Settings:
     block_quic = sing_box.get("block_quic", True)
     if not isinstance(block_quic, bool):
         raise TunnelBoardError("sing_box.block_quic must be true or false")
+    vpn_name_lookup = sing_box.get("vpn_name_lookup", True)
+    if not isinstance(vpn_name_lookup, bool):
+        raise TunnelBoardError("sing_box.vpn_name_lookup must be true or false")
     transport_endpoint_exclusion = sing_box.get("transport_endpoint_exclusion")
     if transport_endpoint_exclusion is not None and not isinstance(
         transport_endpoint_exclusion, bool
@@ -631,6 +646,7 @@ def _parse_settings(source: Path, content: bytes) -> Settings:
         install_path=install_path,
         clients=clients,
         transport_endpoint_exclusion=transport_endpoint_exclusion,
+        vpn_name_lookup=vpn_name_lookup,
         unavailable_page=unavailable_page,
         source_sha256=hashlib.sha256(content).hexdigest(),
     )
@@ -892,9 +908,13 @@ def parse_clients(items: list[Any]) -> tuple[Client, ...]:
             route_value = require_string(route.get("value"), f"{route_label}.value")
             alias_value = route.get("alias")
             origin_value = route.get("origin")
-            if "origin" in route and route_type != "network":
+            if "origin" in route and not (
+                route_type == "network"
+                or (route_type == "domain" and route_value.startswith("*."))
+            ):
                 raise TunnelBoardError(
-                    f"{route_label}.origin is supported only for network routes"
+                    f"{route_label}.origin is supported only for network routes and "
+                    "wildcard domain routes"
                 )
             if "origin" in route and origin_value != ROUTE_ORIGIN_VPN:
                 raise TunnelBoardError(f"{route_label}.origin must be {ROUTE_ORIGIN_VPN}")
@@ -903,7 +923,9 @@ def parse_clients(items: list[Any]) -> tuple[Client, ...]:
                     raise TunnelBoardError(f"{route_label}.alias is supported only for IP routes")
                 value = normalized_domain_pattern(route_value, f"{route_label}.value")
                 parsed_domains.append(value)
-                configured_routes.append(ConfiguredRoute("domain", value))
+                configured_routes.append(
+                    ConfiguredRoute("domain", value, None, origin_value)
+                )
                 continue
             if route_type == "ip":
                 try:
@@ -1425,6 +1447,158 @@ FAKEIP_RANGES = (
 )
 
 
+# Every DNS server and saved answer of the VPN name lookup carries one of these
+# prefixes, which no per-connection tag uses.
+VPN_LOOKUP_SERVER_PREFIX = "tunnel-dns-"
+VPN_LOOKUP_ANSWER_PREFIX = "vpn-answer-"
+PUBLIC_ANSWER_TAG = "public-answer"
+# Longer than the agent spends on one exchange, so its verdict always arrives. Only a
+# name public DNS does not know waits, and only for a VPN that stopped answering.
+VPN_LOOKUP_TIMEOUT = "3s"
+VPN_LOOKUP_QUERY_TYPES = ["A", "AAAA", "HTTPS"]
+# A route wider than this says nothing about who owns an address inside it.
+VPN_LOOKUP_MIN_PREFIX = {4: 8, 6: 16}
+
+
+def vpn_lookup_networks(client: Client) -> tuple[str, ...]:
+    """The networks that prove an address belongs to this connection."""
+    return tuple(
+        str(subnet)
+        for subnet in client.subnets
+        if subnet.prefixlen >= VPN_LOOKUP_MIN_PREFIX[subnet.version]
+    )
+
+
+def vpn_name_lookup_dns(
+    settings: Settings,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """DNS servers and rules that find which VPN knows a name public DNS does not.
+
+    The names a routed domain already claims never get here. For any other name,
+    public DNS is asked first and its answer stands whenever it has one, so no public
+    site changes and none waits. Only a missing name is asked of every connection,
+    all at once, through the DNS of its own tunnel.
+
+    An answer is used only when it cannot be a coincidence:
+
+    - its address lies inside the networks saved for that same connection, which is
+      also what routes the traffic afterwards, whatever the protocol;
+    - no other connection answers the same name inside its own networks. Two that do
+      leave the name unresolved, because choosing one would be a guess.
+
+    The agent already turned addresses a resolver invents for every name back into
+    "no such name". A stopped connection refuses at once and costs nothing.
+    """
+    owners = [
+        (client, networks)
+        for client in settings.clients
+        if (networks := vpn_lookup_networks(client))
+    ]
+    if not settings.vpn_name_lookup or not owners:
+        return [], []
+
+    def answer(client: Client, **match: Any) -> dict[str, Any]:
+        return {"match_response": f"{VPN_LOOKUP_ANSWER_PREFIX}{client.name}", **match}
+
+    def public(**match: Any) -> dict[str, Any]:
+        return {"match_response": PUBLIC_ANSWER_TAG, **match}
+
+    def every(*rules: dict[str, Any]) -> dict[str, Any]:
+        return {"type": "logical", "mode": "and", "rules": list(rules)}
+
+    def some(*rules: dict[str, Any]) -> dict[str, Any]:
+        return {"type": "logical", "mode": "or", "rules": list(rules)}
+
+    servers: list[dict[str, Any]] = []
+    rules: list[dict[str, Any]] = [
+        {
+            "query_type": VPN_LOOKUP_QUERY_TYPES,
+            "action": "evaluate",
+            "server": "dns-public",
+            "tag": PUBLIC_ANSWER_TAG,
+        }
+    ]
+    # A zone delegated to internal name servers fails publicly instead of missing,
+    # and one that exists publicly only for other records answers without an address.
+    missing = some(
+        public(response_rcode="NXDOMAIN"),
+        public(response_rcode="SERVFAIL"),
+        every(
+            {"query_type": ["A"], **public(response_rcode="NOERROR")},
+            public(ip_accept_any=True, invert=True),
+        ),
+    )
+    for client, _networks in owners:
+        server = f"{VPN_LOOKUP_SERVER_PREFIX}{client.name}"
+        servers.append(
+            {
+                "type": "tcp",
+                "tag": server,
+                "server": client.internal_dns or TUNNEL_DNS_ADDRESS,
+                "server_port": TUNNEL_DNS_PORT,
+                "detour": client.socks_tag,
+            }
+        )
+        rules.append(
+            {
+                **every({"query_type": VPN_LOOKUP_QUERY_TYPES}, missing),
+                "action": "evaluate",
+                "server": server,
+                "tag": f"{VPN_LOOKUP_ANSWER_PREFIX}{client.name}",
+                "timeout": VPN_LOOKUP_TIMEOUT,
+            }
+        )
+    for client, networks in owners:
+        rules.append(
+            {
+                **every(
+                    {"query_type": ["A", "AAAA"], **answer(client, ip_cidr=list(networks))},
+                    *(
+                        answer(other, ip_cidr=list(claimed), invert=True)
+                        for other, claimed in owners
+                        if other.name != client.name
+                    ),
+                ),
+                "action": "route",
+                "server": f"{VPN_LOOKUP_SERVER_PREFIX}{client.name}",
+            }
+        )
+    # A resolver that is told a name does not exist for one record type may stop
+    # asking for the others. Where a VPN knows the name, the types it has no address
+    # for are answered as empty rather than with the public "no such name".
+    known = [answer(client, response_rcode="NOERROR") for client, _networks in owners]
+    rules.append(
+        {
+            **every({"query_type": ["AAAA", "HTTPS"]}, some(*known)),
+            "action": "predefined",
+            "rcode": "NOERROR",
+        }
+    )
+    rules.append(
+        {
+            **every(
+                {"query_type": ["A"]},
+                some(
+                    *(
+                        every(rule, answer(client, ip_accept_any=True, invert=True))
+                        for rule, (client, _networks) in zip(known, owners, strict=True)
+                    )
+                ),
+            ),
+            "action": "predefined",
+            "rcode": "NOERROR",
+        }
+    )
+    rules.append(
+        {
+            "query_type": VPN_LOOKUP_QUERY_TYPES,
+            **public(),
+            "action": "respond",
+        }
+    )
+    return servers, rules
+
+
 def early_tcp_route_rules(settings: Settings) -> list[dict[str, Any]]:
     """Route TCP to a client's private networks before sniffing, where no domain competes.
 
@@ -1686,6 +1860,9 @@ def build_sing_box_config(
             )
     route_rules.extend(cidr_rules)
 
+    lookup_servers, lookup_rules = vpn_name_lookup_dns(settings)
+    dns_servers.extend(lookup_servers)
+    dns_rules.extend(lookup_rules)
     dns_rules.append({"action": "route", "server": "dns-public"})
     route_rules.append(
         {"ip_is_private": True, "action": "route", "outbound": "direct"}

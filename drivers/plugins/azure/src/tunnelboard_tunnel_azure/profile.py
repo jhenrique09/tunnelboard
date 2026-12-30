@@ -17,6 +17,8 @@ import re
 import textwrap
 from dataclasses import dataclass
 
+from tunnelboard_tunnel_contract import MAX_OFFERED_DOMAINS, normalize_offered_domain
+
 
 # DigiCert Global Root G2, the root of the gateway's chain:
 # DigiCert Global Root G2 -> Microsoft TLS RSA Root G2 -> Microsoft TLS G2 RSA CA
@@ -65,6 +67,7 @@ class AzureProfile:
     audience: str
     protocol: str = "tcp"
     dns_servers: tuple[str, ...] = ()
+    dns_suffixes: tuple[str, ...] = ()
 
     @property
     def certificate_name(self) -> str | None:
@@ -147,6 +150,15 @@ def parse(raw: str) -> AzureProfile:
             raise ProfileError(f"<dnsserver> is not a valid IP address: {value!r}") from error
         if server not in dns_servers:
             dns_servers.append(server)
+    # The gateway does not push its suffixes either. An unusable one is dropped rather
+    # than refused: the tunnel works without it.
+    dns_suffixes = sorted(
+        {
+            suffix
+            for value in _fields(raw, "dnssuffix")
+            if (suffix := normalize_offered_domain(value)) is not None
+        }
+    )
     protocol = (_field(raw, "transportprotocol") or "tcp").lower()
     return AzureProfile(
         fqdn=fqdn,
@@ -155,6 +167,7 @@ def parse(raw: str) -> AzureProfile:
         audience=audience,
         protocol="tcp" if protocol.startswith("tcp") else "udp",
         dns_servers=tuple(dns_servers),
+        dns_suffixes=tuple(dns_suffixes[:MAX_OFFERED_DOMAINS]),
     )
 
 
@@ -183,7 +196,10 @@ def render_openvpn(
     )
     remote_protocol = "tcp-client" if profile.protocol == "tcp" else "udp"
     profile_dns = "\n".join(
-        f"dhcp-option DNS {server}" for server in profile.dns_servers
+        [
+            *(f"dhcp-option DNS {server}" for server in profile.dns_servers),
+            *(f"dhcp-option DOMAIN {suffix}" for suffix in profile.dns_suffixes),
+        ]
     )
     if profile_dns:
         profile_dns = (

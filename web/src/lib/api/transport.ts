@@ -27,6 +27,7 @@ export type OperationName =
   | 'diagnostic'
   | 'destination_diagnostic'
   | 'cancel_destination_diagnostic'
+  | 'lookup_name'
   | 'preview_favorite_service'
   | 'add_favorite_service'
   | 'edit_favorite_service'

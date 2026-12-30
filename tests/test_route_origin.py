@@ -82,6 +82,10 @@ class RouteOriginParsingTestCase(unittest.TestCase):
                 with self.assertRaisesRegex(TunnelBoardError, "origin is supported only for network"):
                     self.parse(route)
 
+    def test_vpn_origin_is_accepted_on_wildcard_domain_routes(self):
+        route = self.parse({"type": "domain", "value": "*.corp.example.com", "origin": "vpn"})
+        self.assertEqual((route.value, route.origin), ("*.corp.example.com", "vpn"))
+
     def test_only_the_vpn_origin_value_is_valid(self):
         for value in ("manual", "VPN", "", None, 1, ["vpn"]):
             with self.subTest(value=value):

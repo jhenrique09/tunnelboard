@@ -68,6 +68,7 @@ from .images import record_store
 from .diagnostic_logging import report_exception
 from .localization import Message, effective_locale, localize, message
 from .monitoring import VpnState, VpnStateStore
+from .name_lookup import NameLookupService
 from .operations import OperationExecutor, OperationStore
 from .organization import ConnectionOrganizationService
 from .group_operations import ConnectionGroupCoordinator
@@ -331,6 +332,7 @@ class TunnelBoardApplication:
         image_builder=ensure_image,
         diagnostic_service: ContainerDiagnosticService | None = None,
         destination_diagnostic_service: DestinationDiagnosticService | None = None,
+        name_lookup_service: NameLookupService | None = None,
         first_resource_setup_service: FirstResourceSetupService | None = None,
         resource_verification_store: ResourceVerificationStore | None = None,
         notification_sink: NotificationSink | None = None,
@@ -448,6 +450,7 @@ class TunnelBoardApplication:
                 self.containers, self.host_tun_provider_factory
             )
         )
+        self.name_lookup = name_lookup_service or NameLookupService()
         self._destination_diagnostic_lock = threading.Lock()
         self._destination_diagnostic_cancellations: dict[str, threading.Event] = {}
         self.service_probe_state = ServiceProbeStateStore(paths.database)
@@ -1689,6 +1692,10 @@ class TunnelBoardApplication:
         finally:
             with self._destination_diagnostic_lock:
                 self._destination_diagnostic_cancellations.pop(client, None)
+
+    def lookup_name(self, value: str) -> dict[str, object]:
+        """Ask every connected VPN whether it knows an address. Changes nothing."""
+        return self.name_lookup.lookup(load_settings(self.config_path), value)
 
     def preview_first_resource(
         self, client: str, request: FirstResourceSetupInput

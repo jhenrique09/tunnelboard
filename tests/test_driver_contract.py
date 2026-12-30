@@ -25,6 +25,7 @@ from tunnelboard_tunnel_contract import (
     ENDPOINT_ROLE_GATEWAY,
     ENDPOINT_ROLE_IDENTITY,
     ENDPOINT_ROLES,
+    MAX_OFFERED_DOMAINS,
     MAX_OFFERED_NETWORKS,
     AuthMethod,
     Capabilities,
@@ -590,7 +591,9 @@ class SchemaTest(unittest.TestCase):
     def test_routes_schema_matches_the_emitted_document(self):
         schema = self.schema("routes")
         emitted = OfferedRoutesDocument(OfferedRoutesState.UNAVAILABLE).to_dict()
-        self.assertEqual(sorted(schema["properties"]), sorted(emitted))
+        # `domains` is optional and omitted when the gateway announced none.
+        self.assertEqual(sorted(set(schema["properties"]) - {"domains"}), sorted(emitted))
+        self.assertEqual(schema["properties"]["domains"]["maxItems"], MAX_OFFERED_DOMAINS)
         self.assertEqual(sorted(schema["required"]), sorted(emitted))
         self.assertFalse(schema["additionalProperties"])
         self.assertEqual(schema["properties"]["contract_version"]["const"], CONTRACT_VERSION)
