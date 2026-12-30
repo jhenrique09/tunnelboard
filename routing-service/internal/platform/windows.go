@@ -53,6 +53,7 @@ $ownedDisplayName = 'TunnelBoard Routing Service'
 $ownedComment = 'Managed by TunnelBoard Routing Service'
 $domainPolicyPath = 'HKLM:\Software\Policies\Microsoft\Windows NT\DNSClient\DnsPolicyConfig'
 $localPolicyPath = 'HKLM:\SYSTEM\CurrentControlSet\Services\Dnscache\Parameters\DnsPolicyConfig'
+$interfacesPath = 'HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces'
 
 function Get-PolicyState {
     if (-not (Get-Command Get-DnsClientNrptPolicy -ErrorAction SilentlyContinue) -or
@@ -156,6 +157,21 @@ function Find-InterfaceDNS([bool]$wait) {
     return $null
 }
 
+# sing-box removes its adapter when it stops, before the rules are cleared, but Windows
+# can keep the TCP/IP settings of a removed adapter. Other VPN clients read the DNS
+# servers of every interface listed there and would keep using the stopped tunnel's
+# resolver. The address belongs to the tunnel's own subnet, so only its entry matches.
+function Clear-RemovedInterfaceDNS {
+    if (-not $request.resolver_address) {
+        return
+    }
+    foreach ($interface in @(Get-ChildItem -LiteralPath $interfacesPath -ErrorAction SilentlyContinue)) {
+        if ([string]$interface.GetValue('NameServer') -eq $request.resolver_address) {
+            Set-ItemProperty -LiteralPath $interface.PSPath -Name 'NameServer' -Value '' -ErrorAction SilentlyContinue
+        }
+    }
+}
+
 function Test-InterfaceDNS {
     if (-not $request.resolver_address) {
         return $false
@@ -217,6 +233,7 @@ try {
             if ($null -ne $configuration -and @($configuration.ServerAddresses) -contains $request.resolver_address) {
                 Set-DnsClientServerAddress -InterfaceIndex $configuration.InterfaceIndex -ResetServerAddresses -ErrorAction Stop
             }
+            Clear-RemovedInterfaceDNS
             $operation = 'clear_cache'
             Clear-DnsClientCache -ErrorAction Stop
         }

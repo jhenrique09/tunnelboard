@@ -42,9 +42,10 @@ func DefaultLayout() Layout {
 type linuxResolver struct {
 	mutex  sync.Mutex
 	active bool
+	run    func(executable string, arguments ...string) error
 }
 
-func NewResolver() *linuxResolver          { return &linuxResolver{} }
+func NewResolver() *linuxResolver          { return &linuxResolver{run: linuxCommand} }
 func (*linuxResolver) Mode() string        { return "systemd-resolved" }
 func (*linuxResolver) PolicyState() string { return "available" }
 
@@ -79,7 +80,7 @@ func (resolver *linuxResolver) Apply(metadata serviceconfig.Metadata) error {
 func (resolver *linuxResolver) Clear() error {
 	resolver.mutex.Lock()
 	defer resolver.mutex.Unlock()
-	err := linuxCommand(resolvectlPath, "revert", "tunnelboard0")
+	err := resolver.run(resolvectlPath, "revert", "tunnelboard0")
 	if exit, ok := err.(*exec.ExitError); ok && exit.ExitCode() != 0 {
 		err = nil
 	}
@@ -87,6 +88,12 @@ func (resolver *linuxResolver) Clear() error {
 		err = nil
 	}
 	resolver.active = false
+	// sing-box answers every DNS query while it runs, also the ones sent to the
+	// server of another VPN client's link. systemd-resolved caches those answers
+	// under that link, which outlives tunnelboard0, so names kept resolving to
+	// addresses only sing-box understood until the other client was restarted.
+	// Routing is already stopped here, so a failed flush is not a failed cleanup.
+	_ = resolver.run(resolvectlPath, "flush-caches")
 	return err
 }
 

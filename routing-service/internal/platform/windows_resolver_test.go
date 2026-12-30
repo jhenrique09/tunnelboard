@@ -82,6 +82,26 @@ func TestWindowsDNSUsesOwnedNRPTRulesAndTheTunnelInterface(t *testing.T) {
 	}
 }
 
+func TestWindowsClearForgetsTheDNSServerOfARemovedAdapter(t *testing.T) {
+	_, clear, found := strings.Cut(windowsDNSScript, "'clear' {")
+	if !found {
+		t.Fatal("Windows resolver has no clear action")
+	}
+	clear, _, _ = strings.Cut(clear, "'apply' {")
+	forget := strings.Index(clear, "Clear-RemovedInterfaceDNS")
+	if forget < 0 || forget > strings.Index(clear, "Clear-DnsClientCache") {
+		t.Fatal("clear does not forget the removed adapter's DNS server before flushing the cache")
+	}
+	for _, expected := range []string{
+		`Services\Tcpip\Parameters\Interfaces'`,
+		"GetValue('NameServer') -eq $request.resolver_address",
+	} {
+		if !strings.Contains(windowsDNSScript, expected) {
+			t.Fatalf("removed-adapter cleanup omits %s", expected)
+		}
+	}
+}
+
 func TestWindowsDNSRequestPreservesAnEmptyDomainList(t *testing.T) {
 	raw, err := json.Marshal(windowsDNSRequest{Action: "apply", Domains: []string{}})
 	if err != nil {
